@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""Toolza — горячие клавиши для BlueStacks: быстрый ввод случайной фразы и режим спама.
+
+Только стандартная библиотека Python (ctypes), только Windows.
+Хоткеи через RegisterHotKey: пока ничего не нажато, процесс спит в GetMessage (0% CPU).
+"""
+import json
+import os
+import random
+import sys
+import threading
+import time
+
+BASE_DIR = os.path.dirname(os.path.abspath(sys.argv[0] if getattr(sys, "frozen", False) else __file__))
+
+# ---------------------------------------------------------------- клавиши
+
+MODS = {"ctrl": 0x0002, "alt": 0x0001, "shift": 0x0004, "win": 0x0008}
+MOD_VK = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B}
+
+KEYS = {
+    "enter": 0x0D, "return": 0x0D, "space": 0x20, "tab": 0x09, "esc": 0x1B, "escape": 0x1B,
+    "backspace": 0x08, "insert": 0x2D, "delete": 0x2E, "home": 0x24, "end": 0x23,
+    "pageup": 0x21, "pagedown": 0x22, "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28,
+    "pause": 0x13, "capslock": 0x14, "scrolllock": 0x91,
+}
+KEYS.update({chr(c + 32): c for c in range(ord("A"), ord("Z") + 1)})  # VK букв = коды заглавных
+KEYS.update({str(d): 0x30 + d for d in range(10)})
+KEYS.update({f"f{n}": 0x6F + n for n in range(1, 25)})
+KEYS.update({f"num{d}": 0x60 + d for d in range(10)})
+EXTENDED = {0x2D, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28}
+
+
+def key_vk(name):
+    try:
+        return KEYS[name.strip().lower()]
+    except KeyError:
+        raise ValueError(f"неизвестная клавиша: {name!r}")
+
+
+def parse_hotkey(text):
+    """'ctrl+alt+F8' -> (modifiers_mask, vk, [mod_names])"""
+    parts = [p.strip().lower() for p in text.split("+") if p.strip()]
+    if not parts:
+        raise ValueError("пустой хоткей")
+    mask, names = 0, []
+    for p in parts[:-1]:
+        if p not in MODS:
+            raise ValueError(f"неизвестный модификатор {p!r} в {text!r}")
+        mask |= MODS[p]
+        names.append(p)
+    return mask, key_vk(parts[-1]), names
+
+
+# ---------------------------------------------------------------- фразы
+
+class PhraseBank:
+    """Случайные фразы без повторов подряд (перемешанная «колода»), перечитывается при изменении файла."""
+
+    def __init__(self, path):
+        self.path = path
+        self._mtime = None
+        self._phrases = []
+        self._deck = []
+        self._last = None
+        self.reload(force=True)
+
+    def reload(self, force=False):
+        mtime = os.path.getmtime(self.path)
+        if not force and mtime == self._mtime:
+            return
+        with open(self.path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            data = data.get("phrases", [])
+        phrases = [p.strip() for p in data if isinstance(p, str) and p.strip()]
+        if not phrases:
+            raise ValueError(f"в {self.path} нет ни одной фразы")
+        self._phrases, self._deck, self._mtime = phrases, [], mtime
+
+    def next(self):
+        try:
+            self.reload()
+        except (OSError, ValueError) as e:  # сломали файл на лету — продолжаем со старыми фразами
+            print(f"[!] не удалось перечитать фразы: {e}")
+        if not self._deck:
+            self._deck = self._phrases[:]
+            random.shuffle(self._deck)
+            if len(self._deck) > 1 and self._deck[-1] == self._last:
+                self._deck[0], self._deck[-1] = self._deck[-1], self._deck[0]
+        self._last = self._deck.pop()
+        return self._last
+
+
+# ---------------------------------------------------------------- Win32
+
+class Win32:
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes as wt
+        self.ct, self.wt = ctypes, wt
+        u, k = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+        self.user32, self.kernel32 = u, k
+
+        PTR = ctypes.c_size_t
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [("dx", wt.LONG), ("dy", wt.LONG), ("mouseData", wt.DWORD), ("dwFlags", wt.DWORD),
+                        ("time", wt.DWORD), ("dwExtraInfo", PTR)]
+
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [("wVk", wt.WORD), ("wScan", wt.WORD), ("dwFlags", wt.DWORD), ("time", wt.DWORD),
+                        ("dwExtraInfo", PTR)]
+
+        class HARDWAREINPUT(ctypes.Structure):
+            _fields_ = [("uMsg", wt.DWORD), ("wParamL", wt.WORD), ("wParamH", wt.WORD)]
+
+        class _U(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+
+        class INPUT(ctypes.Structure):
+            _anonymous_ = ("u",)
+            _fields_ = [("type", wt.DWORD), ("u", _U)]
+
+        self.INPUT, self.KEYBDINPUT = INPUT, KEYBDINPUT
+        u.SendInput.argtypes = [wt.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+        u.SendInput.restype = wt.UINT
+        u.RegisterHotKey.argtypes = [wt.HWND, ctypes.c_int, wt.UINT, wt.UINT]
+        u.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
+        u.GetAsyncKeyState.argtypes = [ctypes.c_int]
+        u.GetAsyncKeyState.restype = wt.SHORT
+        u.MapVirtualKeyW.argtypes = [wt.UINT, wt.UINT]
+        u.GetForegroundWindow.restype = wt.HWND
+        u.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+        u.OpenClipboard.argtypes = [wt.HWND]
+        u.SetClipboardData.argtypes = [wt.UINT, wt.HANDLE]
+        u.SetClipboardData.restype = wt.HANDLE
+        k.GlobalAlloc.argtypes = [wt.UINT, PTR]
+        k.GlobalAlloc.restype = wt.HGLOBAL
+        k.GlobalLock.argtypes = [wt.HGLOBAL]
+        k.GlobalLock.restype = wt.LPVOID
+        k.GlobalUnlock.argtypes = [wt.HGLOBAL]
+        k.GlobalFree.argtypes = [wt.HGLOBAL]
+
+    # --- ввод
+    def _send(self, *events):
+        arr = (self.INPUT * len(events))(*events)
+        self.user32.SendInput(len(events), arr, self.ct.sizeof(self.INPUT))
+
+    def _key_event(self, vk, up):
+        scan = self.user32.MapVirtualKeyW(vk, 0)  # MAPVK_VK_TO_VSC
+        flags = 0x0008 | (0x0002 if up else 0) | (0x0001 if vk in EXTENDED else 0)  # SCANCODE|KEYUP|EXTENDED
+        ev = self.INPUT(type=1)
+        ev.ki = self.KEYBDINPUT(0, scan, flags, 0, 0)
+        return ev
+
+    def key_down(self, vk):
+        self._send(self._key_event(vk, False))
+
+    def key_up(self, vk):
+        self._send(self._key_event(vk, True))
+
+    def type_text(self, text):
+        """Юникод-ввод символ за символом (на случай, если вставка через буфер не работает)."""
+        units = text.encode("utf-16-le")
+        events = []
+        for i in range(0, len(units), 2):
+            code = int.from_bytes(units[i:i + 2], "little")
+            for up in (False, True):
+                ev = self.INPUT(type=1)
+                ev.ki = self.KEYBDINPUT(0, code, 0x0004 | (0x0002 if up else 0), 0, 0)  # UNICODE|KEYUP
+                events.append(ev)
+        self._send(*events)
+
+    def set_clipboard(self, text):
+        data = (text + "\0").encode("utf-16-le")
+        for _ in range(20):  # буфер может быть занят другой программой
+            if self.user32.OpenClipboard(None):
+                break
+            time.sleep(0.01)
+        else:
+            raise OSError("не удалось открыть буфер обмена")
+        try:
+            self.user32.EmptyClipboard()
+            h = self.kernel32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
+            p = self.kernel32.GlobalLock(h)
+            self.ct.memmove(p, data, len(data))
+            self.kernel32.GlobalUnlock(h)
+            if not self.user32.SetClipboardData(13, h):  # CF_UNICODETEXT
+                self.kernel32.GlobalFree(h)
+                raise OSError("SetClipboardData не удался")
+        finally:
+            self.user32.CloseClipboard()
+
+    # --- окна / состояние
+    def foreground_title(self):
+        buf = self.ct.create_unicode_buffer(256)
+        self.user32.GetWindowTextW(self.user32.GetForegroundWindow(), buf, 256)
+        return buf.value
+
+    def is_down(self, vk):
+        return bool(self.user32.GetAsyncKeyState(vk) & 0x8000)
+
+    # --- хоткеи
+    def register(self, hid, mask, vk):
+        if not self.user32.RegisterHotKey(None, hid, mask | 0x4000, vk):  # MOD_NOREPEAT
+            raise OSError(f"хоткей занят другой программой (код {self.ct.get_last_error()})")
+
+    def message_loop(self, on_hotkey):
+        msg = self.wt.MSG()
+        while self.user32.GetMessageW(self.ct.byref(msg), None, 0, 0) > 0:  # блокируется, 0% CPU
+            if msg.message == 0x0312:  # WM_HOTKEY
+                if on_hotkey(msg.wParam) is False:
+                    break
+
+    def unregister_all(self, ids):
+        for hid in ids:
+            self.user32.UnregisterHotKey(None, hid)
+
+
+# ---------------------------------------------------------------- логика
+
+class Tool:
+    def __init__(self, cfg, backend, phrases):
+        self.cfg, self.os, self.phrases = cfg, backend, phrases
+        self.hold = cfg.get("key_hold_ms", 20) / 1000
+        self.method = cfg.get("input_method", "paste")
+        self.window = cfg.get("only_when_window_contains", "").lower()
+        self.sequence = cfg["sequence"]
+        self.interval = cfg.get("spam", {}).get("interval_ms", [800, 1500])
+        self.stop = threading.Event()   # прерывает любые ожидания
+        self.busy = threading.Lock()    # одновременно только один прогон
+        self.spam_thread = None
+
+    # --- примитивы
+    def _sleep(self, ms):
+        return not self.stop.wait(ms / 1000)  # False, если попросили остановиться
+
+    def tap(self, vk):
+        self.os.key_down(vk)
+        self.stop.wait(self.hold)
+        self.os.key_up(vk)
+
+    def insert_text(self):
+        text = self.phrases.next()
+        if self.method == "type":
+            self.os.type_text(text)
+        else:
+            self.os.set_clipboard(text)
+            ctrl, v = MOD_VK["ctrl"], KEYS["v"]
+            self.os.key_down(ctrl)
+            self.tap(v)
+            self.os.key_up(ctrl)
+        print(f"  > {text}")
+
+    def window_ok(self):
+        return not self.window or self.window in self.os.foreground_title().lower()
+
+    def wait_release(self, hotkey_vks):
+        deadline = time.time() + 1.5
+        while time.time() < deadline and any(self.os.is_down(v) for v in hotkey_vks):
+            time.sleep(0.01)
+
+    # --- сценарий
+    def run_sequence(self):
+        for step in self.sequence:
+            if self.stop.is_set():
+                return False
+            if "key" in step:
+                self.tap(key_vk(step["key"]))
+                if not self._sleep(step.get("after_ms", 30)):
+                    return False
+            elif "wait" in step:
+                if not self._sleep(step["wait"]):
+                    return False
+            elif step.get("text"):
+                self.insert_text()
+        return True
+
+    def once(self, hotkey_vks=()):
+        if not self.busy.acquire(blocking=False):
+            return
+        try:
+            if not self.window_ok():
+                print(f"[-] окно не «{self.cfg['only_when_window_contains']}», пропуск")
+                return
+            self.stop.clear()
+            self.wait_release(hotkey_vks)
+            self.run_sequence()
+        except Exception as e:
+            print(f"[!] ошибка: {e}")
+        finally:
+            self.busy.release()
+
+    def _spam_loop(self, hotkey_vks):
+        with self.busy:
+            self.stop.clear()
+            self.wait_release(hotkey_vks)
+            lo, hi = self.interval
+            warned = False
+            while not self.stop.is_set():
+                try:
+                    if self.window_ok():
+                        warned = False
+                        self.run_sequence()
+                    elif not warned:
+                        print("[-] фокус не на BlueStacks — спам на паузе")
+                        warned = True
+                except Exception as e:
+                    print(f"[!] ошибка: {e}")
+                    self.stop.wait(1)
+                self._sleep(random.uniform(lo, hi))
+        print("[spam] выключен")
+
+    def toggle_spam(self, hotkey_vks=()):
+        if self.spam_thread and self.spam_thread.is_alive():
+            self.stop.set()
+            return
+        print("[spam] включён")
+        self.spam_thread = threading.Thread(target=self._spam_loop, args=(hotkey_vks,), daemon=True)
+        self.spam_thread.start()
+
+    def run_once_async(self, hotkey_vks=()):
+        if self.spam_thread and self.spam_thread.is_alive():
+            return
+        threading.Thread(target=self.once, args=(hotkey_vks,), daemon=True).start()
+
+
+DEFAULT_CFG = {
+    "hotkeys": {"once": "F8", "spam_toggle": "F9", "quit": "F10"},
+    "phrases_file": "phrases.json",
+    "only_when_window_contains": "BlueStacks",
+    "input_method": "paste",
+    "key_hold_ms": 20,
+    "sequence": [
+        {"key": "enter"}, {"key": "u"}, {"wait": 200}, {"text": True}, {"wait": 80}, {"key": "enter"},
+    ],
+    "spam": {"interval_ms": [800, 1500]},
+}
+
+
+def load_config(path):
+    with open(path, encoding="utf-8-sig") as f:
+        user = json.load(f)
+    cfg = {**DEFAULT_CFG, **user}
+    cfg["hotkeys"] = {**DEFAULT_CFG["hotkeys"], **user.get("hotkeys", {})}
+    if cfg["input_method"] not in ("paste", "type"):
+        raise ValueError('input_method должен быть "paste" или "type"')
+    lo, hi = cfg.get("spam", {}).get("interval_ms", [800, 1500])
+    if not (0 <= lo <= hi):
+        raise ValueError("spam.interval_ms: нужно [min, max], min <= max")
+    for step in cfg["sequence"]:
+        if "key" in step:
+            key_vk(step["key"])
+        elif "wait" not in step and not step.get("text"):
+            raise ValueError(f"непонятный шаг сценария: {step}")
+    return cfg
+
+
+def main():
+    if sys.platform != "win32":
+        sys.exit("Toolza работает только в Windows.")
+    cfg_path = os.path.join(BASE_DIR, sys.argv[1] if len(sys.argv) > 1 else "config.json")
+    try:
+        cfg = load_config(cfg_path) if os.path.exists(cfg_path) else DEFAULT_CFG
+        phrases = PhraseBank(os.path.join(BASE_DIR, cfg["phrases_file"]))
+        hot = {name: parse_hotkey(cfg["hotkeys"][name]) for name in ("once", "spam_toggle", "quit")}
+    except (OSError, ValueError, KeyError) as e:
+        sys.exit(f"Ошибка конфигурации: {e}")
+
+    backend = Win32()
+    tool = Tool(cfg, backend, phrases)
+    ids = {1: "once", 2: "spam_toggle", 3: "quit"}
+    for hid, name in ids.items():
+        mask, vk, _ = hot[name]
+        try:
+            backend.register(hid, mask, vk)
+        except OSError as e:
+            sys.exit(f"Хоткей {name} ({cfg['hotkeys'][name]}): {e}")
+
+    def vks(name):
+        _, vk, mods = hot[name]
+        return [vk] + [MOD_VK[m] for m in mods]
+
+    def on_hotkey(hid):
+        name = ids[hid]
+        if name == "quit":
+            tool.stop.set()
+            return False
+        if name == "once":
+            tool.run_once_async(vks(name))
+        else:
+            tool.toggle_spam(vks(name))
+
+    h = cfg["hotkeys"]
+    print(f"Toolza запущена. {h['once']} — один раз | {h['spam_toggle']} — спам вкл/выкл | {h['quit']} — выход")
+    try:
+        backend.message_loop(on_hotkey)
+    finally:
+        backend.unregister_all(ids)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,22 @@
+{
+  "hotkeys": {
+    "once": "F8",
+    "spam_toggle": "F9",
+    "quit": "F10"
+  },
+  "phrases_file": "phrases.json",
+  "only_when_window_contains": "BlueStacks",
+  "input_method": "paste",
+  "key_hold_ms": 20,
+  "sequence": [
+    { "key": "enter" },
+    { "key": "u" },
+    { "wait": 200 },
+    { "text": true },
+    { "wait": 80 },
+    { "key": "enter" }
+  ],
+  "spam": {
+    "interval_ms": [800, 1500]
+  }
+}
