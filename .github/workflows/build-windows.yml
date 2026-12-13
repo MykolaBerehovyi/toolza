@@ -1,0 +1,39 @@
+name: build-windows
+
+on:
+  push:
+    branches: [main, claude/confident-davinci-j5kjsx]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyinstaller
+      - run: python test_toolza.py
+      - run: pyinstaller --onefile --noconsole --name toolza toolza_gui.py
+      - name: Собрать папку Toolza
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory Toolza | Out-Null
+          Copy-Item dist/toolza.exe, config.json, phrases.json, README.md Toolza/
+          Compress-Archive -Path Toolza -DestinationPath Toolza.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Toolza
+          path: Toolza/
+      - name: Опубликовать Toolza.zip в релизе "latest"
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest Toolza.zip --title "Toolza (Windows)" \
+            --notes "Скачай Toolza.zip, распакуй и запусти toolza.exe" --target "$GITHUB_SHA"
