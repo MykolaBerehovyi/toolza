@@ -213,6 +213,12 @@ class Win32:
                 if on_hotkey(msg.wParam) is False:
                     break
 
+    def thread_id(self):
+        return self.kernel32.GetCurrentThreadId()
+
+    def post_quit(self, tid):
+        self.user32.PostThreadMessageW(tid, 0x0012, 0, 0)  # WM_QUIT -> выход из message_loop
+
     def unregister_all(self, ids):
         for hid in ids:
             self.user32.UnregisterHotKey(None, hid)
