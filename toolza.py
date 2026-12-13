@@ -11,6 +11,13 @@ import sys
 import threading
 import time
 
+# print() не должен ронять сценарий из-за символов, которых нет в кодировке консоли
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(errors="replace")
+    except Exception:
+        pass
+
 BASE_DIR = os.path.dirname(os.path.abspath(sys.argv[0] if getattr(sys, "frozen", False) else __file__))
 
 # ---------------------------------------------------------------- клавиши

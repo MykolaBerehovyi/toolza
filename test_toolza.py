@@ -14,7 +14,7 @@ class Fake:
 
 def mk(phr, **over):
     d = tempfile.mkdtemp(); p = os.path.join(d, "p.json")
-    json.dump(phr, open(p, "w", encoding="utf-8"), ensure_ascii=False)
+    with open(p, "w", encoding="utf-8") as fh: json.dump(phr, fh, ensure_ascii=False)
     cfg = {**t.DEFAULT_CFG, "key_hold_ms": 0, **over}
     fake = Fake()
     return t.Tool(cfg, fake, t.PhraseBank(p)), fake
@@ -29,14 +29,14 @@ class Tests(unittest.TestCase):
 
     def test_bank_no_repeat_and_covers_all(self):
         d = tempfile.mkdtemp(); p = os.path.join(d, "p.json")
-        json.dump({"phrases": ["a", "b", "c"]}, open(p, "w"))
+        with open(p, "w") as fh: json.dump({"phrases": ["a", "b", "c"]}, fh)
         b = t.PhraseBank(p)
         seq = [b.next() for _ in range(30)]
         self.assertTrue(all(x != y for x, y in zip(seq, seq[1:])))
         self.assertEqual(set(seq[:3]), {"a", "b", "c"})
 
     def test_empty_file_rejected(self):
-        d = tempfile.mkdtemp(); p = os.path.join(d, "p.json"); json.dump([], open(p, "w"))
+        d = tempfile.mkdtemp(); p = os.path.join(d, "p.json"); with open(p, "w") as fh: json.dump([], fh)
         with self.assertRaises(ValueError): t.PhraseBank(p)
 
     def test_sequence_order(self):
@@ -63,7 +63,7 @@ class Tests(unittest.TestCase):
 
     def test_config_validation(self):
         d = tempfile.mkdtemp(); p = os.path.join(d, "c.json")
-        json.dump({"sequence": [{"key": "nope"}]}, open(p, "w"))
+        with open(p, "w") as fh: json.dump({"sequence": [{"key": "nope"}]}, fh)
         with self.assertRaises(ValueError): t.load_config(p)
         self.assertEqual(t.load_config(os.path.join(os.path.dirname(t.__file__), "config.json"))["input_method"], "paste")
 
