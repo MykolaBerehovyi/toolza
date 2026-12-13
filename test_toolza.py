@@ -36,7 +36,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(set(seq[:3]), {"a", "b", "c"})
 
     def test_empty_file_rejected(self):
-        d = tempfile.mkdtemp(); p = os.path.join(d, "p.json"); with open(p, "w") as fh: json.dump([], fh)
+        d = tempfile.mkdtemp(); p = os.path.join(d, "p.json")
+        with open(p, "w") as fh: json.dump([], fh)
         with self.assertRaises(ValueError): t.PhraseBank(p)
 
     def test_sequence_order(self):
