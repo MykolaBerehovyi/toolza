@@ -1,0 +1,22 @@
+xiaoxiang_cultivation: en=16786 ru=16786 missing=0 extra=0
+  CJK в значении (допустимо для алиасов команд): message.xiaoxiang_cultivation.offline_auth.register_hint
+  CJK в значении (допустимо для алиасов команд): message.xiaoxiang_cultivation.offline_auth.login_hint
+  CJK в значении (допустимо для алиасов команд): screen.xiaoxiang_cultivation.sect.members.deceased.seal
+  ошибок плейсхолдеров: 0
+xiaoxiang_lingjie: en=159 ru=159 missing=0 extra=0
+  ошибок плейсхолдеров: 0
+Patchouli: en_us=87 ru_ru=87
+Patchouli: полей для перевода=338 изменено=338
+Строк lang: 16945, совпадает с английским: 126
+  из них _comment: 3; без букв (числа/символы/плейсхолдеры): 113; прочие (имена, бренды, термины): 10
+    xiaoxiang_cultivation screen.xiaoxiang_cultivation.soul_reaper_targets.type.npc = 'NPC'
+    xiaoxiang_cultivation screen.xiaoxiang_cultivation.sect.dialogue.npc_role = 'NPC: %s'
+    xiaoxiang_cultivation screen.xiaoxiang_cultivation.sect.book.npc = 'NPC'
+    xiaoxiang_cultivation transport.xiaoxiang_cultivation.location = '%s · X: %s / Y: %s / Z: %s'
+    xiaoxiang_cultivation tianji.npc = 'NPC'
+    xiaoxiang_cultivation screen.xiaoxiang_cultivation.about.kofi = 'Ko-fi'
+    xiaoxiang_cultivation screen.xiaoxiang_cultivation.about.afdian = 'Afdian'
+    xiaoxiang_cultivation screen.xiaoxiang_cultivation.about.discord = 'Discord'
+    xiaoxiang_cultivation companion.type.npc = 'NPC'
+    xiaoxiang_cultivation sect_construction.back = 'v'
+ИТОГО ОШИБОК: 0

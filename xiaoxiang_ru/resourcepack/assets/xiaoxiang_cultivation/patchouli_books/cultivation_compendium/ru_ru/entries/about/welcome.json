@@ -1,0 +1,28 @@
+{
+  "name": "О моде и сообществе",
+  "icon": "xiaoxiang_cultivation:cultivation_compendium",
+  "category": "xiaoxiang_cultivation:about",
+  "sortnum": -100,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Знакомство с модом",
+      "text": "Мод для Minecraft, вдохновлённый восточной сянься. Культивируйте ци, прорывайтесь через ступени, изучайте техники, творите заклинания, варите пилюли и куйте сокровища, исследуя мир сект и мифических зверей."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Автор и поддержка",
+      "text": "Создано Сяосяном. Этот мод навсегда бесплатен. Поддержка полностью добровольна и идёт автору; платного контента, исключительных функций и игровых преимуществ нет. Присоединяйтесь к сообществам для обсуждений, сообщений об ошибках и сведений о загрузке.$(br2)Не является официальным продуктом Minecraft. Не одобрен Mojang или Microsoft и не связан с ними."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Добровольная поддержка",
+      "text": "Если мод вам нравится, вы можете по желанию поддержать автора на $(l:https://ko-fi.com/xiaoxiang_cultivation)Ko-fi$(/l) или $(l:https://afdian.com/a/xiao-xiang?utm_source=copylink&utm_medium=link)Afdian$(/l)."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Ссылки сообщества",
+      "text": "$(l:https://qm.qq.com/q/AbGpN6kKqs)Группа QQ$(/l)$(br)$(l:https://discord.gg/FebXy3TZPg)Discord$(/l)"
+    }
+  ]
+}

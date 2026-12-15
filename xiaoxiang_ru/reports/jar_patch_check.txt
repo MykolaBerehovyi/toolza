@@ -1,0 +1,18 @@
+patched com/xiaoxiang/cultivation/client/screen/WanderingCultivatorScreen.class 3 strings
+patched com/xiaoxiang/cultivation/command/QiCommand.class 12 strings
+patched com/xiaoxiang/cultivation/cultivation/qi/state/QiWatchTickHandler.class 1 strings
+patched com/xiaoxiang/cultivation/event/SpawnTerrainProtectionHandler.class 1 strings
+patched com/xiaoxiang/cultivation/guard/ProjectionTeleportGuard.class 1 strings
+patched com/xiaoxiang/cultivation/util/PreparedHomeTeleports.class 2 strings
+patched data/xiaoxiang_cultivation/patchouli_books/cultivation_compendium/book.json
+OK -> /tmp/claude-0/s/904355068276/scratchpad/out/xiaoxiang_cultivation-0.3.377-ru.jar
+sha256 62a3b35dd4e20ada3347433cc8773546fd65254408ab074ebb93e3fb3a72cafd
+entries: 19459 changed: 7
+  com/xiaoxiang/cultivation/client/screen/WanderingCultivatorScreen.class
+  com/xiaoxiang/cultivation/command/QiCommand.class
+  com/xiaoxiang/cultivation/cultivation/qi/state/QiWatchTickHandler.class
+  com/xiaoxiang/cultivation/event/SpawnTerrainProtectionHandler.class
+  com/xiaoxiang/cultivation/guard/ProjectionTeleportGuard.class
+  com/xiaoxiang/cultivation/util/PreparedHomeTeleports.class
+  data/xiaoxiang_cultivation/patchouli_books/cultivation_compendium/book.json
+testzip: None

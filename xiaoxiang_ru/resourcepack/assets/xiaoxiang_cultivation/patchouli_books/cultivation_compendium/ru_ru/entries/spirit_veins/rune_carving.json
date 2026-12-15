@@ -1,0 +1,17 @@
+{
+  "name": "Нож для надписей",
+  "icon": "xiaoxiang_cultivation:formation_inscription_knife",
+  "category": "xiaoxiang_cultivation:spirit_veins",
+  "sortnum": 2,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "text": "Нож для надписей формаций — прочный инструмент. Щёлкните ПКМ по грани блока, потратив 10 ци и прочность, чтобы вырезать на ней Руну формации."
+    },
+    {
+      "type": "patchouli:text",
+      "text": "Если область защищена куполом секты, игроки с подходящим жетоном всё равно могут вырезать руны внутри. Это позволяет безопасно строить сети ци внутри секты."
+    }
+  ],
+  "advancement": "xiaoxiang_cultivation:guide/has_rune_knife"
+}

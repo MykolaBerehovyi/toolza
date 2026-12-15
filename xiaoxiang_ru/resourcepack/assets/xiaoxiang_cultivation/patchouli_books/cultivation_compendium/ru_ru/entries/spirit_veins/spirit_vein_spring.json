@@ -1,0 +1,17 @@
+{
+  "name": "Источник духовной жилы",
+  "icon": "xiaoxiang_cultivation:spirit_vein_spring",
+  "category": "xiaoxiang_cultivation:spirit_veins",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "text": "Источники духовных жил редко образуются под землёй в Верхнем мире вблизи руды духовных камней любого ранга. У руды высшего ранга больше шанс привлечь источник, а у руды низкого ранга — гораздо меньше."
+    },
+    {
+      "type": "patchouli:text",
+      "text": "Источник испускает слабый свет и может быть целым добыт киркой. Это ключевой ингредиент для создания Ядра духовной жилы низкого ранга."
+    }
+  ],
+  "advancement": "xiaoxiang_cultivation:guide/has_spirit_vein"
+}

@@ -1,0 +1,16 @@
+{
+  "name": "Пользовательские рецепты ковки",
+  "icon": "minecraft:written_book",
+  "category": "xiaoxiang_cultivation:refining",
+  "sortnum": 2,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "text": "Датапаки ковки используют тип xiaoxiang_cultivation:refining. Базовые рецепты настоящих артефактов должны сопоставлять все пять выходов с предметом низкого ранга. Гарантированные основы используют fixed_result_tier и max_result_tier low; основы со случайным качеством опускают fixed_result_tier и используют max_result_tier low, чтобы провал оставался возможным."
+    },
+    {
+      "type": "patchouli:text",
+      "text": "Усиление объявляет upgrade_target_tier и ровно два ингредиента: один точный артефакт предыдущего ранга плюс 64/32/16/16 духовных камней низкого/среднего/высокого/высшего ранга. Задайте preserve_input_nbt true, qi_cost_per_item 0, duration_ticks 200 и сопоставьте каждый выходной слот с точным целевым предметом. Недопустимые контракты или с пропуском ранга отклоняются."
+    }
+  ]
+}

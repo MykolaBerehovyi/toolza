@@ -1,0 +1,17 @@
+{
+  "name": "Основы защиты секты",
+  "icon": "xiaoxiang_cultivation:low_sect_protection_flag",
+  "category": "xiaoxiang_cultivation:sect_barrier",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "text": "Формации защиты секты используют знамёна защиты и пластину ядра, образуя скрытый купол. Он защищает блоки и существ внутри от внешних атак, взрывов и разрушения заклинаниями."
+    },
+    {
+      "type": "patchouli:text",
+      "text": "Расход ци за блокированный урон зависит от ранга: низкий — 100 ци за единицу урона, средний — 50, высокий — 20, высший — 5, бессмертный — 1. Попадания вызывают на куполе белую рябь."
+    }
+  ],
+  "advancement": "xiaoxiang_cultivation:guide/has_sect_protection"
+}

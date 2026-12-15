@@ -1,0 +1,17 @@
+{
+  "name": "Книги заклинаний и активация",
+  "icon": "xiaoxiang_cultivation:spell_book_qi_shield",
+  "category": "xiaoxiang_cultivation:spells",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "text": "Заклинания бывают активными и пассивными. Активные используют клавишу каста; пассивные нужно изучить и включить, и тогда они срабатывают автоматически при выполнении условий."
+    },
+    {
+      "type": "patchouli:text",
+      "text": "У заклинаний есть ранги, стихии и типы. Низкие ступени не могут надёжно изучать заклинания высокого ранга. Пулы заклинаний NPC тоже ограничены ступенью."
+    }
+  ],
+  "advancement": "xiaoxiang_cultivation:guide/has_spell_book"
+}

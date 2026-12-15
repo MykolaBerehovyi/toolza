@@ -1,0 +1,17 @@
+{
+  "name": "Пластины ядер и знамёна",
+  "icon": "xiaoxiang_cultivation:low_formation_core_plate",
+  "category": "xiaoxiang_cultivation:formations",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "text": "У формации «глазом» служит пластина ядра, а знамёна задают тип и радиус формации. Одну пластину ядра можно привязать к нескольким знамёнам, в том числе разных типов."
+    },
+    {
+      "type": "patchouli:text",
+      "text": "После привязки вернитесь в интерфейс ядра и активируйте формацию. Действующая формация тянет ци ядра в зависимости от радиуса и ранга знамён; интерфейс показывает расход в секунду."
+    }
+  ],
+  "advancement": "xiaoxiang_cultivation:guide/has_formation_tools"
+}

@@ -1,0 +1,16 @@
+{
+  "name": "Пользовательские алхимические рецепты",
+  "icon": "minecraft:written_book",
+  "category": "xiaoxiang_cultivation:alchemy",
+  "sortnum": 2,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "text": "Алхимия поддерживает датапаки. Кладите файлы рецептов в data/<namespace>/recipes/*.json и используйте тип xiaoxiang_cultivation:alchemy."
+    },
+    {
+      "type": "patchouli:text",
+      "text": "Поля: ingredients, qi_cost_per_pill, outputs, translation_key и sort_order. В outputs должны быть заданы предметы low, mid, high, supreme и immortal."
+    }
+  ]
+}
