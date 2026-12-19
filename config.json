@@ -7,19 +7,34 @@
     "open_chat": "enter",
     "chat_1": "u",
     "chat_2": "",
-    "send": "enter"
+    "send": "enter",
+    "exit_chat": "j"
   },
   "delays_ms": {
     "after_open": 100,
     "after_chat_1": 200,
     "after_chat_2": 150,
-    "after_paste": 80
+    "after_paste": 80,
+    "after_send": 100
   },
   "spam": {
-    "interval_ms": [800, 1500]
+    "interval_ms": [
+      800,
+      1500
+    ]
   },
   "profiles": [
-    { "name": "Набор 1", "once": "F8", "spam": "F9", "phrases_file": "phrases.json" },
-    { "name": "Набор 2", "once": "F6", "spam": "F7", "phrases_file": "phrases_2.json" }
+    {
+      "name": "Набор 1",
+      "once": "F8",
+      "spam": "F9",
+      "phrases_file": "phrases.json"
+    },
+    {
+      "name": "Набор 2",
+      "once": "F6",
+      "spam": "F7",
+      "phrases_file": "phrases_2.json"
+    }
   ]
 }

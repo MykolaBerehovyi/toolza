@@ -71,7 +71,8 @@ app.apply()
 saved = json.load(open(g.CFG_PATH, encoding="utf-8"))
 assert [p["name"] for p in saved["profiles"]] == ["Набор 1", "Набор 2", "Третий"], saved["profiles"]
 assert saved["profiles"][2]["once"] == "f5"
-assert saved["keys"]["chat_2"] == "i" and saved["keys"]["send"] == "enter"
+assert saved["keys"]["chat_2"] == "i" and saved["keys"]["send"] == "enter" and saved["keys"]["exit_chat"] == "j"
+assert saved["delays_ms"]["after_send"] == 100
 assert "новая фраза" in json.load(open(os.path.join(d, "phrases_2.json"), encoding="utf-8"))
 assert json.load(open(os.path.join(d, "phrases_3.json"), encoding="utf-8")) == ["третья фраза"]
 assert app.svc and app.svc.thread.is_alive()

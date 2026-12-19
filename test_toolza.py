@@ -54,17 +54,24 @@ class Tests(unittest.TestCase):
     def test_sequence_default(self):
         tool, f = mk([["hi"]]); tool.once(0)
         E, U, CTRL, V = 13, 85, 0x11, 86
+        J = 74
         self.assertEqual(f.log, [("d", E), ("u", E), ("d", U), ("u", U), ("clip", "hi"),
-                                 ("d", CTRL), ("d", V), ("u", V), ("u", CTRL), ("d", E), ("u", E)])
+                                 ("d", CTRL), ("d", V), ("u", V), ("u", CTRL), ("d", E), ("u", E),
+                                 ("d", J), ("u", J)])   # последним — выход из чата (J)
 
     def test_two_chat_keys_and_no_send(self):
-        tool, f = mk([["hi"]], keys={"open_chat": "enter", "chat_1": "u", "chat_2": "i", "send": ""})
+        tool, f = mk([["hi"]], keys={"open_chat": "enter", "chat_1": "u", "chat_2": "i", "send": "", "exit_chat": ""})
         tool.once(0)
         downs = [vk for k, vk in f.log if k == "d"]
-        self.assertEqual(downs, [13, 85, 73, 0x11, 86])   # enter, u, i, ctrl, v — без финального Enter
+        self.assertEqual(downs, [13, 85, 73, 0x11, 86])   # enter, u, i, ctrl, v — без Enter и J
+
+    def test_exit_only_without_send(self):
+        tool, f = mk([["hi"]], keys={"send": ""})
+        tool.once(0)
+        self.assertEqual([vk for k, vk in f.log if k == "d"], [13, 85, 0x11, 86, 74])
 
     def test_empty_open_key_skipped(self):
-        tool, f = mk([["hi"]], keys={"open_chat": "", "chat_1": "u", "chat_2": "", "send": ""})
+        tool, f = mk([["hi"]], keys={"open_chat": "", "chat_1": "u", "chat_2": "", "send": "", "exit_chat": ""})
         tool.once(0)
         self.assertEqual([vk for k, vk in f.log if k == "d"], [85, 0x11, 86])
 
@@ -82,7 +89,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(f.log, [])
 
     def test_spam_toggle(self):
-        tool, f = mk([["hi", "yo"]], spam={"interval_ms": [1, 2]}, keys={"open_chat": "enter", "chat_1": "", "chat_2": "", "send": ""})
+        tool, f = mk([["hi", "yo"]], spam={"interval_ms": [1, 2]}, keys={"open_chat": "enter", "chat_1": "", "chat_2": "", "send": "", "exit_chat": ""})
         tool.toggle_spam(0); time.sleep(0.3)
         self.assertGreater(len(f.log), 10)
         tool.toggle_spam(0); tool.spam_thread.join(2)

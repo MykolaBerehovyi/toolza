@@ -260,22 +260,22 @@ class App:
                 self.keys[key].grid(row=r, column=1, sticky="w")
             else:
                 ttk.Label(tab, text="Ctrl+V (автоматически)", foreground="#555").grid(row=r, column=1, sticky="w")
-            v = tk.StringVar(value=str(d[dkey]))
-            self.delays[dkey] = v
-            ttk.Entry(tab, textvariable=v, width=8).grid(row=r, column=2, sticky="w", padx=10)
+            if dkey:
+                v = tk.StringVar(value=str(d[dkey]))
+                self.delays[dkey] = v
+                ttk.Entry(tab, textvariable=v, width=8).grid(row=r, column=2, sticky="w", padx=10)
 
         step(1, "1. Открыть чат", "open_chat", "after_open")
         step(2, "2. Нажать на чат — кнопка 1", "chat_1", "after_chat_1")
         step(3, "3. Нажать на чат — кнопка 2 (необяз.)", "chat_2", "after_chat_2")
         step(4, "4. Вставить фразу", None, "after_paste")
-        ttk.Label(tab, text="5. Отправить (необяз.)").grid(row=5, column=0, sticky="w", pady=3)
-        self.keys["send"] = KeyCapture(tab, self, "key", k["send"])
-        self.keys["send"].grid(row=5, column=1, sticky="w")
+        step(5, "5. Отправить (необяз.)", "send", "after_send")
+        step(6, "6. Выйти из чата (необяз.)", "exit_chat", None)
         ttk.Label(tab, text="Пустая клавиша (✕) — шаг пропускается.", foreground="#777"
-                  ).grid(row=6, column=0, columnspan=3, sticky="w", pady=(2, 8))
+                  ).grid(row=7, column=0, columnspan=3, sticky="w", pady=(2, 8))
 
         sep = ttk.Separator(tab)
-        sep.grid(row=7, column=0, columnspan=3, sticky="ew", pady=4)
+        sep.grid(row=8, column=0, columnspan=3, sticky="ew", pady=4)
         self.vars = {}
 
         def field(r, label, key, value, width=8, hint=""):
@@ -286,14 +286,14 @@ class App:
             if hint:
                 ttk.Label(tab, text=hint, foreground="#777").grid(row=r, column=2, sticky="w", padx=10)
 
-        field(8, "Удержание клавиши, мс", "hold", cfg["key_hold_ms"])
-        field(9, "Спам: интервал от, мс", "spam_min", cfg["spam"]["interval_ms"][0])
-        field(10, "Спам: интервал до, мс", "spam_max", cfg["spam"]["interval_ms"][1], hint="пауза между циклами — случайная")
-        field(11, "Окно (часть заголовка)", "window", cfg["only_when_window_contains"], width=20,
+        field(9, "Удержание клавиши, мс", "hold", cfg["key_hold_ms"])
+        field(10, "Спам: интервал от, мс", "spam_min", cfg["spam"]["interval_ms"][0])
+        field(11, "Спам: интервал до, мс", "spam_max", cfg["spam"]["interval_ms"][1], hint="пауза между циклами — случайная")
+        field(12, "Окно (часть заголовка)", "window", cfg["only_when_window_contains"], width=20,
               hint="пусто = в любом окне")
-        ttk.Label(tab, text="Клавиша выхода").grid(row=12, column=0, sticky="w", pady=2)
+        ttk.Label(tab, text="Клавиша выхода").grid(row=13, column=0, sticky="w", pady=2)
         self.k_quit = KeyCapture(tab, self, "hotkey", cfg["quit_hotkey"])
-        self.k_quit.grid(row=12, column=1, sticky="w")
+        self.k_quit.grid(row=13, column=1, sticky="w")
 
     # --- наборы
     def refresh_list(self):

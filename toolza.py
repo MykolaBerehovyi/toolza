@@ -259,6 +259,9 @@ def build_sequence(cfg):
     seq.append({"text": True})
     if keys["send"]:
         seq.extend([{"wait": delays["after_paste"]}, {"key": keys["send"], "after_ms": 0}])
+    if keys["exit_chat"]:
+        seq.extend([{"wait": delays["after_send"] if keys["send"] else delays["after_paste"]},
+                    {"key": keys["exit_chat"], "after_ms": 0}])
     return seq
 
 
@@ -444,8 +447,8 @@ DEFAULT_CFG = {
     "only_when_window_contains": "BlueStacks",
     "input_method": "paste",
     "key_hold_ms": 20,
-    "keys": {"open_chat": "enter", "chat_1": "u", "chat_2": "", "send": "enter"},
-    "delays_ms": {"after_open": 100, "after_chat_1": 200, "after_chat_2": 150, "after_paste": 80},
+    "keys": {"open_chat": "enter", "chat_1": "u", "chat_2": "", "send": "enter", "exit_chat": "j"},
+    "delays_ms": {"after_open": 100, "after_chat_1": 200, "after_chat_2": 150, "after_paste": 80, "after_send": 100},
     "spam": {"interval_ms": [800, 1500]},
     "profiles": [{"name": "Набор 1", "once": "F8", "spam": "F9", "phrases_file": "phrases.json"}],
 }
@@ -457,7 +460,7 @@ def validate_config(cfg):
     lo, hi = cfg["spam"]["interval_ms"]
     if not (0 <= lo <= hi):
         raise ValueError("интервал спама: нужно «от» <= «до», оба >= 0")
-    for k in ("after_open", "after_chat_1", "after_chat_2", "after_paste"):
+    for k in ("after_open", "after_chat_1", "after_chat_2", "after_paste", "after_send"):
         if cfg["delays_ms"][k] < 0:
             raise ValueError("задержки не могут быть отрицательными")
     if cfg["key_hold_ms"] < 0:
