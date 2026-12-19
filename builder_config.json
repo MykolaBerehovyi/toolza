@@ -1,0 +1,56 @@
+{
+  "quit_hotkey": "F10",
+  "only_when_window_contains": "BlueStacks",
+  "key_hold_ms": 20,
+  "binds": [
+    {
+      "name": "Пример",
+      "hotkey": "F8",
+      "mode": "once",
+      "interval_ms": [
+        800,
+        1500
+      ],
+      "order": "random",
+      "reset": "",
+      "phrases_file": "builder_phrases.json",
+      "steps": [
+        {
+          "type": "key",
+          "key": "enter"
+        },
+        {
+          "type": "wait",
+          "ms": 100
+        },
+        {
+          "type": "key",
+          "key": "u"
+        },
+        {
+          "type": "wait",
+          "ms": 200
+        },
+        {
+          "type": "text"
+        },
+        {
+          "type": "wait",
+          "ms": 80
+        },
+        {
+          "type": "key",
+          "key": "enter"
+        },
+        {
+          "type": "wait",
+          "ms": 100
+        },
+        {
+          "type": "key",
+          "key": "j"
+        }
+      ]
+    }
+  ]
+}

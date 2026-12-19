@@ -18,12 +18,15 @@ jobs:
           python-version: "3.12"
       - run: pip install pyinstaller
       - run: python test_toolza.py
+      - run: python test_builder.py
       - run: pyinstaller --onefile --noconsole --name toolza toolza_gui.py
+      - run: pyinstaller --onefile --noconsole --name toolza_builder toolza_builder.py
       - name: Собрать папку Toolza
         shell: pwsh
         run: |
           New-Item -ItemType Directory Toolza | Out-Null
-          Copy-Item dist/toolza.exe, config.json, phrases.json, README.md Toolza/
+          Copy-Item dist/toolza.exe, config.json, phrases.json, phrases_2.json, README.md Toolza/
+          Copy-Item dist/toolza_builder.exe, builder_config.json, builder_phrases.json Toolza/
           Compress-Archive -Path Toolza -DestinationPath Toolza.zip
       - uses: actions/upload-artifact@v4
         with:
