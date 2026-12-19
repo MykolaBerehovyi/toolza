@@ -48,6 +48,22 @@ class Tests(unittest.TestCase):
         self.assertTrue(all(x != y for x, y in zip(seq, seq[1:])))
         self.assertEqual(set(seq[:3]), {"a", "b", "c"})
 
+    def test_random_pass_has_no_repeats_even_if_file_edited(self):
+        d = tempfile.mkdtemp(); p = os.path.join(d, "p.json")
+        def write(items):
+            with open(p, "w", encoding="utf-8") as fh: json.dump(items, fh)
+            os.utime(p, (time.time() + write.n, time.time() + write.n)); write.n += 1
+        write.n = 1
+        write(["a", "b", "c", "d", "e", "d"])           # дубль в файле не должен давать повтор
+        b = t.PhraseBank(p, "random")
+        for _ in range(3):                                # три прохода подряд: каждый — ровно по одному разу
+            self.assertEqual(sorted(b.next() for _ in range(5)), ["a", "b", "c", "d", "e"])
+        first_two = [b.next(), b.next()]
+        write(["a", "b", "c", "d", "e", "f"])           # добавили фразу посреди прохода
+        rest = [b.next() for _ in range(4)]               # остаток прохода: 3 старых + новая
+        self.assertEqual(len(set(first_two + rest)), 6)
+        self.assertEqual(set(first_two + rest), {"a", "b", "c", "d", "e", "f"})
+
     def test_sequential_order_wraps_and_resets(self):
         b = bank(["1", "2", "3"], "sequential")
         self.assertEqual([b.next() for _ in range(7)], ["1", "2", "3", "1", "2", "3", "1"])

@@ -136,6 +136,7 @@ class PhraseBank:
         self._deck = []
         self._last = None
         self._pos = 0
+        self._used = set()  # фразы, уже показанные в текущем проходе (режим random)
         self._lock = threading.Lock()
         self.reload(force=True)
 
@@ -147,16 +148,19 @@ class PhraseBank:
             data = json.load(f)
         if isinstance(data, dict):
             data = data.get("phrases", [])
-        phrases = [p.strip() for p in data if isinstance(p, str) and p.strip()]
+        phrases = list(dict.fromkeys(p.strip() for p in data if isinstance(p, str) and p.strip()))  # без дублей
         if not phrases:
             raise ValueError(f"в {self.path} нет ни одной фразы")
-        self._phrases, self._deck, self._mtime = phrases, [], mtime
+        self._phrases, self._mtime = phrases, mtime
+        # файл изменили посреди прохода: уже показанные фразы не возвращаем, остальные (и новые) перемешиваем
+        self._deck = [p for p in phrases if p not in self._used]
+        random.shuffle(self._deck)
         self._pos %= len(phrases)
 
     def reset(self):
         """Начать сначала: следующая фраза будет первой (в случайном режиме — новая колода)."""
         with self._lock:
-            self._pos, self._deck = 0, []
+            self._pos, self._deck, self._used = 0, [], set()
 
     def position(self):
         return self._pos, len(self._phrases)
@@ -171,12 +175,14 @@ class PhraseBank:
                 self._last = self._phrases[self._pos]
                 self._pos = (self._pos + 1) % len(self._phrases)  # закончились — снова с первой
                 return self._last
-            if not self._deck:
+            if not self._deck:  # проход закончился (или первый запуск) — новая перемешанная колода
+                self._used = set()
                 self._deck = self._phrases[:]
                 random.shuffle(self._deck)
-                if len(self._deck) > 1 and self._deck[-1] == self._last:
+                if len(self._deck) > 1 and self._deck[-1] == self._last:  # на стыке проходов не повторяем подряд
                     self._deck[0], self._deck[-1] = self._deck[-1], self._deck[0]
             self._last = self._deck.pop()
+            self._used.add(self._last)
             return self._last
 
 
