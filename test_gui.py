@@ -3,14 +3,8 @@ import toolza as core
 import toolza_gui as g
 
 d = tempfile.mkdtemp()
-for f in ("config.json", "phrases.json"):
+for f in ("config.json", "phrases.json", "phrases_2.json"):
     shutil.copy(f, d)
-# в репозитории пустой набор: для теста делаем два набора с фразами
-_c = json.load(open(os.path.join(d, "config.json"), encoding="utf-8"))
-_c["profiles"].append({"name": "Набор 2", "once": "F6", "spam": "F7", "phrases_file": "phrases_2.json"})
-json.dump(_c, open(os.path.join(d, "config.json"), "w", encoding="utf-8"), ensure_ascii=False)
-json.dump(["Спасибо всем, было круто!"], open(os.path.join(d, "phrases_2.json"), "w", encoding="utf-8"), ensure_ascii=False)
-json.dump(["привет"], open(os.path.join(d, "phrases.json"), "w", encoding="utf-8"), ensure_ascii=False)
 g.BASE = d; g.CFG_PATH = os.path.join(d, "config.json"); core.BASE_DIR = d
 
 

@@ -113,7 +113,7 @@ class Tests(unittest.TestCase):
 
     def test_repo_config_loads(self):
         cfg = t.load_config(os.path.join(os.path.dirname(t.__file__), "config.json"))
-        self.assertEqual(len(cfg["profiles"]), 1)
+        self.assertEqual(len(cfg["profiles"]), 2)
 
     def test_migrate_old_config(self):
         d = tempfile.mkdtemp(); p = os.path.join(d, "c.json")
