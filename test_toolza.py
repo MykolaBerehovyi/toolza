@@ -1,4 +1,4 @@
-import json, os, tempfile, threading, time, unittest
+import copy, json, os, tempfile, time, unittest
 import toolza as t
 
 
@@ -12,61 +12,135 @@ class Fake:
     def is_down(self, vk): return False
 
 
-def mk(phr, **over):
+def bank(phr):
     d = tempfile.mkdtemp(); p = os.path.join(d, "p.json")
-    with open(p, "w", encoding="utf-8") as fh: json.dump(phr, fh, ensure_ascii=False)
-    cfg = {**t.DEFAULT_CFG, "key_hold_ms": 0, **over}
+    with open(p, "w", encoding="utf-8") as fh:
+        json.dump(phr, fh, ensure_ascii=False)
+    return t.PhraseBank(p)
+
+
+def mk(sets, **over):
+    cfg = copy.deepcopy(t.DEFAULT_CFG)
+    cfg["key_hold_ms"] = 0
+    cfg["delays_ms"] = {k: 0 for k in cfg["delays_ms"]}
+    cfg["profiles"] = [{"name": f"P{i}", "once": f"F{i + 1}", "spam": f"F{i + 5}", "phrases_file": "x"} for i in range(len(sets))]
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+            cfg[k].update(v)
+        else:
+            cfg[k] = v
     fake = Fake()
-    return t.Tool(cfg, fake, t.PhraseBank(p)), fake
+    return t.Tool(cfg, fake, [bank(s) for s in sets]), fake
 
 
 class Tests(unittest.TestCase):
     def test_hotkey(self):
         self.assertEqual(t.parse_hotkey("ctrl+alt+F8"), (3, 0x77, ["ctrl", "alt"]))
         self.assertEqual(t.parse_hotkey("f9")[1], 0x78)
+        self.assertEqual(t.key_vk("["), 0xDB)
+        self.assertEqual(t.vk_to_name(13), "enter")
         with self.assertRaises(ValueError): t.parse_hotkey("foo+f1")
         with self.assertRaises(ValueError): t.parse_hotkey("ctrl+zzz")
 
     def test_bank_no_repeat_and_covers_all(self):
-        d = tempfile.mkdtemp(); p = os.path.join(d, "p.json")
-        with open(p, "w") as fh: json.dump({"phrases": ["a", "b", "c"]}, fh)
-        b = t.PhraseBank(p)
+        b = bank({"phrases": ["a", "b", "c"]}["phrases"])
         seq = [b.next() for _ in range(30)]
         self.assertTrue(all(x != y for x, y in zip(seq, seq[1:])))
         self.assertEqual(set(seq[:3]), {"a", "b", "c"})
 
     def test_empty_file_rejected(self):
-        d = tempfile.mkdtemp(); p = os.path.join(d, "p.json")
-        with open(p, "w") as fh: json.dump([], fh)
-        with self.assertRaises(ValueError): t.PhraseBank(p)
+        with self.assertRaises(ValueError): bank([])
 
-    def test_sequence_order(self):
-        tool, f = mk(["hi"]); tool.once()
-        self.assertEqual(f.log, [("d", 13), ("u", 13), ("d", 85), ("u", 85), ("clip", "hi"),
-                                 ("d", 0x11), ("d", 86), ("u", 86), ("u", 0x11), ("d", 13), ("u", 13)])
+    def test_sequence_default(self):
+        tool, f = mk([["hi"]]); tool.once(0)
+        E, U, CTRL, V = 13, 85, 0x11, 86
+        self.assertEqual(f.log, [("d", E), ("u", E), ("d", U), ("u", U), ("clip", "hi"),
+                                 ("d", CTRL), ("d", V), ("u", V), ("u", CTRL), ("d", E), ("u", E)])
+
+    def test_two_chat_keys_and_no_send(self):
+        tool, f = mk([["hi"]], keys={"open_chat": "enter", "chat_1": "u", "chat_2": "i", "send": ""})
+        tool.once(0)
+        downs = [vk for k, vk in f.log if k == "d"]
+        self.assertEqual(downs, [13, 85, 73, 0x11, 86])   # enter, u, i, ctrl, v — без финального Enter
+
+    def test_empty_open_key_skipped(self):
+        tool, f = mk([["hi"]], keys={"open_chat": "", "chat_1": "u", "chat_2": "", "send": ""})
+        tool.once(0)
+        self.assertEqual([vk for k, vk in f.log if k == "d"], [85, 0x11, 86])
+
+    def test_profiles_use_own_phrases(self):
+        tool, f = mk([["one"], ["two"]])
+        tool.once(0); tool.once(1)
+        self.assertEqual([x[1] for x in f.log if x[0] == "clip"], ["one", "two"])
 
     def test_type_method(self):
-        tool, f = mk(["hi"], input_method="type"); tool.once()
+        tool, f = mk([["hi"]], input_method="type"); tool.once(0)
         self.assertIn(("type", "hi"), f.log)
 
     def test_window_filter(self):
-        tool, f = mk(["hi"]); f.title = "Chrome"; tool.once()
+        tool, f = mk([["hi"]]); f.title = "Chrome"; tool.once(0)
         self.assertEqual(f.log, [])
 
     def test_spam_toggle(self):
-        tool, f = mk(["hi", "yo"], spam={"interval_ms": [1, 2]},
-                     sequence=[{"key": "enter"}, {"text": True}])
-        tool.toggle_spam(); time.sleep(0.3)
-        n = len(f.log); self.assertGreater(n, 10)
-        tool.toggle_spam(); tool.spam_thread.join(2)
+        tool, f = mk([["hi", "yo"]], spam={"interval_ms": [1, 2]}, keys={"open_chat": "enter", "chat_1": "", "chat_2": "", "send": ""})
+        tool.toggle_spam(0); time.sleep(0.3)
+        self.assertGreater(len(f.log), 10)
+        tool.toggle_spam(0); tool.spam_thread.join(2)
         self.assertFalse(tool.spam_thread.is_alive())
         m = len(f.log); time.sleep(0.1); self.assertEqual(m, len(f.log))
 
+    def test_spam_switches_between_profiles(self):
+        tool, f = mk([["AAA"], ["BBB"]], spam={"interval_ms": [1, 2]})
+        tool.toggle_spam(0); time.sleep(0.15)
+        tool.toggle_spam(1); time.sleep(0.15)
+        self.assertEqual(tool.spam_idx, 1)
+        self.assertTrue(tool.spam_running())
+        clips = [x[1] for x in f.log if x[0] == "clip"]
+        self.assertIn("AAA", clips); self.assertIn("BBB", clips)
+        self.assertEqual(clips[-1], "BBB")
+        tool.toggle_spam(1); tool.spam_thread.join(2)
+        self.assertFalse(tool.spam_running())
+
     def test_config_validation(self):
+        base = copy.deepcopy(t.DEFAULT_CFG)
+        t.validate_config(base)
+        bad = copy.deepcopy(base); bad["keys"]["chat_1"] = "nope"
+        with self.assertRaises(ValueError): t.validate_config(bad)
+        dup = copy.deepcopy(base); dup["profiles"][0]["spam"] = "F10"
+        with self.assertRaises(ValueError): t.validate_config(dup)
+        rng = copy.deepcopy(base); rng["spam"]["interval_ms"] = [900, 100]
+        with self.assertRaises(ValueError): t.validate_config(rng)
+
+    def test_repo_config_loads(self):
+        cfg = t.load_config(os.path.join(os.path.dirname(t.__file__), "config.json"))
+        self.assertEqual(len(cfg["profiles"]), 2)
+
+    def test_migrate_old_config(self):
         d = tempfile.mkdtemp(); p = os.path.join(d, "c.json")
-        with open(p, "w") as fh: json.dump({"sequence": [{"key": "nope"}]}, fh)
-        with self.assertRaises(ValueError): t.load_config(p)
-        self.assertEqual(t.load_config(os.path.join(os.path.dirname(t.__file__), "config.json"))["input_method"], "paste")
+        with open(p, "w") as fh:
+            json.dump({"hotkeys": {"once": "F3", "spam_toggle": "F4", "quit": "F12"}, "phrases_file": "old.json",
+                       "sequence": [{"key": "enter"}]}, fh)
+        cfg = t.load_config(p)
+        self.assertEqual(cfg["quit_hotkey"], "F12")
+        self.assertEqual(cfg["profiles"][0], {"name": "Набор 1", "once": "F3", "spam": "F4", "phrases_file": "old.json"})
+
+    def test_service_table_and_dispatch(self):
+        tool, f = mk([["a"], ["b"]])
+        calls = []
+        tool.run_once_async = lambda i, v: calls.append(("once", i))
+        tool.toggle_spam = lambda i, v: calls.append(("spam", i))
+
+        class B:
+            def __init__(s): s.reg = []
+            def register(s, hid, mask, vk): s.reg.append(hid)
+            def unregister_all(s, ids): s.reg = []
+        b = B()
+        svc = t.Service(tool.cfg, b, tool)
+        svc.register()
+        self.assertEqual(sorted(b.reg), [1, 10, 11, 12, 13])
+        svc.handle(12); svc.handle(11)
+        self.assertEqual(calls, [("once", 1), ("spam", 0)])
+        self.assertIs(svc.handle(1), False)
 
 
 unittest.main()

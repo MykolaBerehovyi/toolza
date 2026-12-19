@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Окно настроек Toolza: хоткеи, задержки, фразы. Хоткеи работают, пока окно открыто (можно свернуть)."""
+"""Окно настроек Toolza: наборы фраз (у каждого свои хоткеи), последовательность клавиш, задержки.
+Клавиши назначаются нажатием: кликни по кнопке и нажми нужную клавишу. Хоткеи работают, пока окно открыто."""
 import json
 import os
 import queue
@@ -13,88 +14,144 @@ import toolza as core
 BASE = core.BASE_DIR
 CFG_PATH = os.path.join(BASE, "config.json")
 
+# ---- распознавание нажатия -> имя клавиши (чистые функции, тестируются без окна)
 
-# ---- конфиг <-> поля формы (чистые функции, тестируются без окна)
-
-def cfg_to_form(cfg):
-    waits = [s["wait"] for s in cfg["sequence"] if "wait" in s]
-    keys = [s["key"] for s in cfg["sequence"] if "key" in s]
-    lo, hi = cfg["spam"]["interval_ms"]
-    return {
-        "once": cfg["hotkeys"]["once"], "spam_toggle": cfg["hotkeys"]["spam_toggle"], "quit": cfg["hotkeys"]["quit"],
-        "delay_open": waits[0] if waits else 200,
-        "delay_send": waits[1] if len(waits) > 1 else 80,
-        "send_enter": len(keys) > 2,
-        "hold": cfg["key_hold_ms"], "spam_min": lo, "spam_max": hi,
-        "method": cfg["input_method"], "window": cfg["only_when_window_contains"],
-    }
+KEYSYM_ALIASES = {
+    "return": "enter", "kp_enter": "enter", "escape": "esc", "prior": "pageup", "next": "pagedown",
+    "control_l": "ctrl", "control_r": "ctrl", "shift_l": "shift", "shift_r": "shift",
+    "alt_l": "alt", "alt_r": "alt", "iso_level3_shift": "alt",
+    "semicolon": ";", "equal": "=", "comma": ",", "minus": "-", "period": ".", "slash": "/",
+    "grave": "`", "bracketleft": "[", "backslash": "\\", "bracketright": "]", "apostrophe": "'",
+}
+KEYSYM_ALIASES.update({f"kp_{d}": f"num{d}" for d in range(10)})
 
 
-def form_to_cfg(f, base):
-    seq = [{"key": "enter"}, {"key": "u"}, {"wait": int(f["delay_open"])}, {"text": True}]
-    if f["send_enter"]:
-        seq += [{"wait": int(f["delay_send"])}, {"key": "enter"}]
-    cfg = dict(base)
-    cfg.update({
-        "hotkeys": {"once": f["once"], "spam_toggle": f["spam_toggle"], "quit": f["quit"]},
-        "sequence": seq, "key_hold_ms": int(f["hold"]),
-        "spam": {"interval_ms": [int(f["spam_min"]), int(f["spam_max"])]},
-        "input_method": f["method"], "only_when_window_contains": f["window"],
-    })
-    return cfg
+def keysym_to_name(keysym):
+    ks = keysym.lower()
+    ks = KEYSYM_ALIASES.get(ks, ks)
+    return ks if ks in core.KEYS else None
 
 
-# ---- поток хоткеев: RegisterHotKey и message loop обязаны жить в одном потоке
+def capture_name(keycode, keysym, state, mode, platform=sys.platform):
+    """mode='key' — одна клавиша (можно и Shift/Ctrl/Alt сами по себе); mode='hotkey' — с модификаторами."""
+    if platform == "win32":
+        name = core.vk_to_name(keycode)  # на Windows Tk отдаёт VK-код: не зависит от раскладки (рус/англ)
+    else:
+        name = keysym_to_name(keysym)
+    if name is None:
+        return None
+    if name in ("shift", "ctrl", "alt"):
+        return name if mode == "key" else None
+    if mode == "key":
+        return name
+    alt_mask = 0x20000 if platform == "win32" else 0x8
+    mods = [m for m, bit in (("ctrl", 0x4), ("alt", alt_mask), ("shift", 0x1)) if state & bit]
+    return "+".join(mods + [name])
+
+
+# ---- конфиг <-> форма
+
+def new_profile_file(existing):
+    n = 2
+    while f"phrases_{n}.json" in existing:
+        n += 1
+    return f"phrases_{n}.json"
+
+
+def read_phrases(path):
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+        data = data.get("phrases", []) if isinstance(data, dict) else data
+        return [p for p in data if isinstance(p, str)]
+    except (OSError, ValueError):
+        return []
+
+
+# ---- виджет назначения клавиши
+
+class KeyCapture(ttk.Frame):
+    def __init__(self, master, app, mode="key", value=""):
+        super().__init__(master)
+        self.app, self.mode, self.value, self.capturing = app, mode, value, False
+        self.btn = ttk.Button(self, width=18, command=self.begin)
+        self.btn.pack(side="left")
+        ttk.Button(self, text="✕", width=2, command=self.clear).pack(side="left", padx=(2, 0))
+        self.btn.bind("<KeyPress>", self._key)
+        self.btn.bind("<FocusOut>", self._lost_focus)
+        self._show()
+
+    def _show(self):
+        self.btn.config(text="Нажми клавишу…" if self.capturing else (self.value or "— не задано —"))
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+        self._show()
+
+    def clear(self):
+        self.set("")
+
+    def begin(self):
+        if self.capturing:
+            return
+        self.capturing = True
+        self.app.suspend()      # пока ждём клавишу, глобальные хоткеи отпущены, иначе F8 и т.п. не дойдут до окна
+        self._show()
+        self.btn.focus_set()
+
+    def _end(self):
+        if self.capturing:
+            self.capturing = False
+            self._show()
+            self.app.resume()
+
+    def _key(self, e):
+        if not self.capturing:
+            return None
+        name = capture_name(e.keycode, e.keysym, e.state, self.mode)
+        if name:
+            self.value = name
+            self._end()
+        return "break"
+
+    def _lost_focus(self, _e):
+        self._end()
+
+
+# ---- поток хоткеев: RegisterHotKey и цикл сообщений обязаны жить в одном потоке
 
 class HotkeyService:
-    def __init__(self, cfg, log):
-        self.cfg, self.log = cfg, log
-        self.tool = self.thread = self.tid = None
+    def __init__(self, cfg, q):
+        self.cfg, self.q = cfg, q
+        self.thread = self.tid = self.tool = None
         self.ready = threading.Event()
         self.error = None
 
     def start(self):
-        phrases = core.PhraseBank(os.path.join(BASE, self.cfg["phrases_file"]))
+        banks = [core.PhraseBank(os.path.join(BASE, p["phrases_file"])) for p in self.cfg["profiles"]]
         self.backend = core.Win32()
-        self.tool = core.Tool(self.cfg, self.backend, phrases)
-        self.hot = {n: core.parse_hotkey(self.cfg["hotkeys"][n]) for n in ("once", "spam_toggle", "quit")}
+        self.tool = core.Tool(self.cfg, self.backend, banks)
+        self.svc = core.Service(self.cfg, self.backend, self.tool, on_quit=lambda: self.q.put("\0quit"))
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
         self.ready.wait(3)
         if self.error:
             raise OSError(self.error)
 
-    def _vks(self, name):
-        _, vk, mods = self.hot[name]
-        return [vk] + [core.MOD_VK[m] for m in mods]
-
     def _run(self):
-        ids = {1: "once", 2: "spam_toggle", 3: "quit"}
         try:
-            for hid, name in ids.items():
-                mask, vk, _ = self.hot[name]
-                try:
-                    self.backend.register(hid, mask, vk)
-                except OSError as e:
-                    self.error = f"{self.cfg['hotkeys'][name]}: {e}"
-                    return
+            self.svc.register()
             self.tid = self.backend.thread_id()
+        except OSError as e:
+            self.error = f"хоткей {e}"
+            return
         finally:
             self.ready.set()
-        if self.error:
-            self.backend.unregister_all(ids)
-            return
-
-        def on_hotkey(hid):
-            name = ids[hid]
-            if name == "once":
-                self.tool.run_once_async(self._vks(name))
-            elif name == "spam_toggle":
-                self.tool.toggle_spam(self._vks(name))
-            else:
-                self.log("quit")
-        self.backend.message_loop(on_hotkey)
-        self.backend.unregister_all(ids)
+        self.svc.loop()
+        self.svc.unregister()
 
     def stop(self):
         if self.tool:
@@ -104,120 +161,268 @@ class HotkeyService:
             self.thread.join(2)
         self.tool = self.thread = self.tid = None
 
+    def summary(self):
+        return self.svc.summary()
+
 
 class QueueWriter:
-    def __init__(self, q): self.q = q
-    def write(self, s): self.q.put(s)
-    def flush(self): pass
+    def __init__(self, q):
+        self.q = q
+
+    def write(self, s):
+        self.q.put(s)
+
+    def flush(self):
+        pass
 
 
 class App:
     def __init__(self, root):
-        self.root, self.q, self.svc = root, queue.Queue(), None
+        self.root, self.q, self.svc, self.depth = root, queue.Queue(), None, 0
         sys.stdout = QueueWriter(self.q)
         root.title("Toolza")
         root.resizable(False, False)
-        cfg = core.load_config(CFG_PATH) if os.path.exists(CFG_PATH) else core.DEFAULT_CFG
+        try:
+            cfg = core.load_config(CFG_PATH) if os.path.exists(CFG_PATH) else core.DEFAULT_CFG
+        except (OSError, ValueError) as e:
+            messagebox.showwarning("Toolza", f"config.json не прочитан ({e}). Взяты настройки по умолчанию.")
+            cfg = core.DEFAULT_CFG
         self.base = cfg
-        f = cfg_to_form(cfg)
-        self.vars = {}
-        main = ttk.Frame(root, padding=10)
-        main.grid()
+        self.profiles = [{"name": p["name"], "once": p.get("once", ""), "spam": p.get("spam", ""),
+                          "phrases_file": p["phrases_file"],
+                          "text": "\n".join(read_phrases(os.path.join(BASE, p["phrases_file"])))}
+                         for p in cfg["profiles"]]
+        self.cur = None
 
-        def row(r, label, key, width=8, hint=""):
-            ttk.Label(main, text=label).grid(row=r, column=0, sticky="w", pady=2)
-            v = tk.StringVar(value=str(f[key])); self.vars[key] = v
-            ttk.Entry(main, textvariable=v, width=width).grid(row=r, column=1, sticky="w")
-            if hint:
-                ttk.Label(main, text=hint, foreground="#777").grid(row=r, column=2, sticky="w", padx=6)
+        outer = ttk.Frame(root, padding=10)
+        outer.grid()
+        nb = ttk.Notebook(outer)
+        nb.grid(row=0, column=0, columnspan=2)
+        self._build_profiles_tab(nb)
+        self._build_sequence_tab(nb, cfg)
 
-        row(0, "Хоткей: один раз", "once", hint="например F8 или ctrl+alt+x")
-        row(1, "Хоткей: спам вкл/выкл", "spam_toggle")
-        row(2, "Хоткей: выход", "quit")
-        row(3, "Пауза после U, мс", "delay_open", hint="время на открытие клавиатуры в игре")
-        row(4, "Пауза перед финальным Enter, мс", "delay_send")
-        row(5, "Удержание клавиши, мс", "hold")
-        row(6, "Спам: интервал от, мс", "spam_min")
-        row(7, "Спам: интервал до, мс", "spam_max", hint="пауза между циклами выбирается случайно")
-        row(8, "Окно (часть заголовка)", "window", width=20, hint="пусто = в любом окне")
-
-        self.vars["send_enter"] = tk.BooleanVar(value=f["send_enter"])
-        ttk.Checkbutton(main, text="Нажимать Enter после вставки (отправить)", variable=self.vars["send_enter"]
-                        ).grid(row=9, column=0, columnspan=3, sticky="w")
-        self.vars["method"] = tk.StringVar(value=f["method"])
-        ttk.Label(main, text="Способ ввода").grid(row=10, column=0, sticky="w", pady=2)
-        ttk.Combobox(main, textvariable=self.vars["method"], values=["paste", "type"], width=8, state="readonly"
-                     ).grid(row=10, column=1, sticky="w")
-        ttk.Label(main, text="paste — через буфер, type — посимвольно", foreground="#777"
-                  ).grid(row=10, column=2, sticky="w", padx=6)
-
-        ttk.Label(main, text="Фразы (по одной на строку)").grid(row=11, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        self.text = tk.Text(main, width=60, height=8)
-        self.text.grid(row=12, column=0, columnspan=3)
-        self.phr_path = os.path.join(BASE, cfg["phrases_file"])
-        self.load_phrases()
-
-        ttk.Button(main, text="Сохранить и применить", command=self.apply).grid(row=13, column=0, pady=8, sticky="w")
-        self.status = ttk.Label(main, text="", foreground="#070")
-        self.status.grid(row=13, column=1, columnspan=2, sticky="w")
-        self.log = tk.Text(main, width=60, height=5, state="disabled", foreground="#555")
-        self.log.grid(row=14, column=0, columnspan=3)
+        ttk.Button(outer, text="Сохранить и применить", command=self.apply).grid(row=1, column=0, pady=8, sticky="w")
+        self.status = ttk.Label(outer, text="", foreground="#070")
+        self.status.grid(row=1, column=1, sticky="w", padx=8)
+        self.log = tk.Text(outer, width=82, height=4, state="disabled", foreground="#555")
+        self.log.grid(row=2, column=0, columnspan=2)
 
         root.protocol("WM_DELETE_WINDOW", self.close)
-        self.apply(first=True)
+        self.refresh_list()
+        self.select(0)
+        self.start_service(self.base, first=True)
         self.pump()
 
-    def load_phrases(self):
-        try:
-            with open(self.phr_path, encoding="utf-8-sig") as fh:
-                data = json.load(fh)
-            data = data.get("phrases", []) if isinstance(data, dict) else data
-        except (OSError, ValueError):
-            data = []
+    # --- вкладка «Наборы фраз»
+    def _build_profiles_tab(self, nb):
+        tab = ttk.Frame(nb, padding=10)
+        nb.add(tab, text="Наборы фраз")
+        left = ttk.Frame(tab)
+        left.grid(row=0, column=0, sticky="ns", padx=(0, 10))
+        self.listbox = tk.Listbox(left, width=26, height=12, exportselection=False)
+        self.listbox.pack()
+        self.listbox.bind("<<ListboxSelect>>", lambda _e: self.on_select())
+        bar = ttk.Frame(left)
+        bar.pack(pady=4, fill="x")
+        ttk.Button(bar, text="+ Добавить", command=self.add_profile).pack(side="left")
+        ttk.Button(bar, text="Удалить", command=self.del_profile).pack(side="left", padx=4)
+
+        right = ttk.Frame(tab)
+        right.grid(row=0, column=1, sticky="n")
+        ttk.Label(right, text="Название").grid(row=0, column=0, sticky="w", pady=2)
+        self.name_var = tk.StringVar()
+        ttk.Entry(right, textvariable=self.name_var, width=30).grid(row=0, column=1, sticky="w")
+        ttk.Label(right, text="Клавиша «один раз»").grid(row=1, column=0, sticky="w", pady=2)
+        self.k_once = KeyCapture(right, self, "hotkey")
+        self.k_once.grid(row=1, column=1, sticky="w")
+        ttk.Label(right, text="Клавиша «спам вкл/выкл»").grid(row=2, column=0, sticky="w", pady=2)
+        self.k_spam = KeyCapture(right, self, "hotkey")
+        self.k_spam.grid(row=2, column=1, sticky="w")
+        ttk.Label(right, text="Фразы этого набора (по одной на строку):").grid(row=3, column=0, columnspan=2,
+                                                                                sticky="w", pady=(8, 0))
+        self.text = tk.Text(right, width=48, height=9)
+        self.text.grid(row=4, column=0, columnspan=2)
+
+    # --- вкладка «Последовательность»
+    def _build_sequence_tab(self, nb, cfg):
+        tab = ttk.Frame(nb, padding=10)
+        nb.add(tab, text="Последовательность и задержки")
+        ttk.Label(tab, text="Шаг").grid(row=0, column=0, sticky="w")
+        ttk.Label(tab, text="Клавиша").grid(row=0, column=1, sticky="w")
+        ttk.Label(tab, text="Пауза после шага, мс").grid(row=0, column=2, sticky="w", padx=10)
+        k, d = cfg["keys"], cfg["delays_ms"]
+        self.keys, self.delays = {}, {}
+
+        def step(r, label, key, dkey):
+            ttk.Label(tab, text=label).grid(row=r, column=0, sticky="w", pady=3)
+            if key:
+                self.keys[key] = KeyCapture(tab, self, "key", k[key])
+                self.keys[key].grid(row=r, column=1, sticky="w")
+            else:
+                ttk.Label(tab, text="Ctrl+V (автоматически)", foreground="#555").grid(row=r, column=1, sticky="w")
+            v = tk.StringVar(value=str(d[dkey]))
+            self.delays[dkey] = v
+            ttk.Entry(tab, textvariable=v, width=8).grid(row=r, column=2, sticky="w", padx=10)
+
+        step(1, "1. Открыть чат", "open_chat", "after_open")
+        step(2, "2. Нажать на чат — кнопка 1", "chat_1", "after_chat_1")
+        step(3, "3. Нажать на чат — кнопка 2 (необяз.)", "chat_2", "after_chat_2")
+        step(4, "4. Вставить фразу", None, "after_paste")
+        ttk.Label(tab, text="5. Отправить (необяз.)").grid(row=5, column=0, sticky="w", pady=3)
+        self.keys["send"] = KeyCapture(tab, self, "key", k["send"])
+        self.keys["send"].grid(row=5, column=1, sticky="w")
+        ttk.Label(tab, text="Пустая клавиша (✕) — шаг пропускается.", foreground="#777"
+                  ).grid(row=6, column=0, columnspan=3, sticky="w", pady=(2, 8))
+
+        sep = ttk.Separator(tab)
+        sep.grid(row=7, column=0, columnspan=3, sticky="ew", pady=4)
+        self.vars = {}
+
+        def field(r, label, key, value, width=8, hint=""):
+            ttk.Label(tab, text=label).grid(row=r, column=0, sticky="w", pady=2)
+            v = tk.StringVar(value=str(value))
+            self.vars[key] = v
+            ttk.Entry(tab, textvariable=v, width=width).grid(row=r, column=1, sticky="w")
+            if hint:
+                ttk.Label(tab, text=hint, foreground="#777").grid(row=r, column=2, sticky="w", padx=10)
+
+        field(8, "Удержание клавиши, мс", "hold", cfg["key_hold_ms"])
+        field(9, "Спам: интервал от, мс", "spam_min", cfg["spam"]["interval_ms"][0])
+        field(10, "Спам: интервал до, мс", "spam_max", cfg["spam"]["interval_ms"][1], hint="пауза между циклами — случайная")
+        field(11, "Окно (часть заголовка)", "window", cfg["only_when_window_contains"], width=20,
+              hint="пусто = в любом окне")
+        ttk.Label(tab, text="Клавиша выхода").grid(row=12, column=0, sticky="w", pady=2)
+        self.k_quit = KeyCapture(tab, self, "hotkey", cfg["quit_hotkey"])
+        self.k_quit.grid(row=12, column=1, sticky="w")
+
+    # --- наборы
+    def refresh_list(self):
+        self.listbox.delete(0, "end")
+        for p in self.profiles:
+            keys = " / ".join(x for x in (p["once"], p["spam"]) if x) or "без клавиш"
+            self.listbox.insert("end", f"{p['name']}  [{keys}]")
+        if self.cur is not None:
+            self.listbox.selection_set(self.cur)
+
+    def _store(self):
+        if self.cur is None:
+            return
+        p = self.profiles[self.cur]
+        p["name"] = self.name_var.get().strip() or p["name"]
+        p["once"], p["spam"] = self.k_once.get(), self.k_spam.get()
+        p["text"] = self.text.get("1.0", "end").strip("\n")
+
+    def select(self, i):
+        self._store()
+        self.cur = i
+        p = self.profiles[i]
+        self.name_var.set(p["name"])
+        self.k_once.set(p["once"])
+        self.k_spam.set(p["spam"])
         self.text.delete("1.0", "end")
-        self.text.insert("1.0", "\n".join(str(p) for p in data))
+        self.text.insert("1.0", p["text"])
+        self.refresh_list()
 
-    def form(self):
-        out = {}
-        for k, v in self.vars.items():
-            out[k] = v.get()
-        return out
+    def on_select(self):
+        sel = self.listbox.curselection()
+        if sel and sel[0] != self.cur:
+            self.select(sel[0])
 
-    def apply(self, first=False):
-        try:
-            form = self.form()
-            for k in ("delay_open", "delay_send", "hold", "spam_min", "spam_max"):
-                if int(form[k]) < 0:
-                    raise ValueError(f"{k} должно быть >= 0")
-            cfg = form_to_cfg(form, self.base)
-            phrases = [p.strip() for p in self.text.get("1.0", "end").splitlines() if p.strip()]
-            if not phrases:
-                raise ValueError("добавь хотя бы одну фразу")
-            lo, hi = cfg["spam"]["interval_ms"]
-            if lo > hi:
-                raise ValueError("интервал спама: «от» больше «до»")
-            for n in ("once", "spam_toggle", "quit"):
-                core.parse_hotkey(cfg["hotkeys"][n])
-            if self.svc:
-                self.svc.stop()
-            with open(self.phr_path, "w", encoding="utf-8") as fh:
-                json.dump(phrases, fh, ensure_ascii=False, indent=2)
-            with open(CFG_PATH, "w", encoding="utf-8") as fh:
-                json.dump(cfg, fh, ensure_ascii=False, indent=2)
-            self.base = cfg
-            self.svc = HotkeyService(cfg, lambda m: self.q.put("\0quit"))
-            self.svc.start()
-        except (ValueError, OSError) as e:
+    def add_profile(self):
+        self._store()
+        files = {p["phrases_file"] for p in self.profiles}
+        self.profiles.append({"name": f"Набор {len(self.profiles) + 1}", "once": "", "spam": "",
+                              "phrases_file": new_profile_file(files), "text": ""})
+        self.select(len(self.profiles) - 1)
+
+    def del_profile(self):
+        if len(self.profiles) <= 1:
+            messagebox.showinfo("Toolza", "Должен остаться хотя бы один набор.")
+            return
+        if not messagebox.askyesno("Toolza", f"Удалить набор «{self.profiles[self.cur]['name']}»?"):
+            return
+        del self.profiles[self.cur]
+        self.cur = None
+        self.select(0)
+
+    # --- хоткеи
+    def suspend(self):
+        self.depth += 1
+        if self.svc:
+            self.svc.stop()
             self.svc = None
-            self.status.config(text="Ошибка", foreground="#b00")
+            self.status.config(text="Назначение клавиши… хоткеи на паузе", foreground="#a60")
+
+    def resume(self):
+        self.depth = max(0, self.depth - 1)
+        if self.depth == 0 and self.svc is None:
+            self.start_service(self.base)
+
+    def start_service(self, cfg, first=False):
+        try:
+            self.svc = HotkeyService(cfg, self.q)
+            self.svc.start()
+        except (OSError, ValueError) as e:
+            self.svc = None
+            self.status.config(text="Ошибка хоткея", foreground="#b00")
+            self.q.put(f"[!] {e}\n")
             if not first:
                 messagebox.showerror("Toolza", str(e))
-            else:
-                self.q.put(f"[!] {e}\n")
+            return False
+        self.status.config(text="Работает", foreground="#070")
+        return True
+
+    # --- применить
+    def collect(self):
+        self._store()
+        try:
+            ints = {k: int(self.vars[k].get()) for k in ("hold", "spam_min", "spam_max")}
+            delays = {k: int(v.get()) for k, v in self.delays.items()}
+        except ValueError:
+            raise ValueError("паузы и интервалы — целые числа в миллисекундах")
+        cfg = {
+            "quit_hotkey": self.k_quit.get(),
+            "only_when_window_contains": self.vars["window"].get().strip(),
+            "input_method": self.base.get("input_method", "paste"),
+            "key_hold_ms": ints["hold"],
+            "keys": {k: w.get() for k, w in self.keys.items()},
+            "delays_ms": delays,
+            "spam": {"interval_ms": [ints["spam_min"], ints["spam_max"]]},
+            "profiles": [{"name": p["name"], "once": p["once"], "spam": p["spam"], "phrases_file": p["phrases_file"]}
+                         for p in self.profiles],
+        }
+        core.validate_config(cfg)
+        phrases = {}
+        for p in self.profiles:
+            lines = [x.strip() for x in p["text"].splitlines() if x.strip()]
+            if not lines:
+                raise ValueError(f"в наборе «{p['name']}» нет ни одной фразы")
+            phrases[p["phrases_file"]] = lines
+        return cfg, phrases
+
+    def apply(self):
+        try:
+            cfg, phrases = self.collect()
+        except (ValueError, OSError) as e:
+            self.status.config(text="Ошибка", foreground="#b00")
+            messagebox.showerror("Toolza", str(e))
             return
-        h = cfg["hotkeys"]
-        self.status.config(text=f"Работает: {h['once']} — раз, {h['spam_toggle']} — спам, {h['quit']} — выход",
-                           foreground="#070")
+        try:
+            for fname, lines in phrases.items():
+                with open(os.path.join(BASE, fname), "w", encoding="utf-8") as fh:
+                    json.dump(lines, fh, ensure_ascii=False, indent=2)
+            with open(CFG_PATH, "w", encoding="utf-8") as fh:
+                json.dump(cfg, fh, ensure_ascii=False, indent=2)
+        except OSError as e:
+            messagebox.showerror("Toolza", f"не удалось сохранить файлы: {e}")
+            return
+        self.base = cfg
+        self.refresh_list()
+        if self.svc:
+            self.svc.stop()
+            self.svc = None
+        if self.depth == 0:
+            self.start_service(cfg)
 
     def pump(self):  # раз в 300 мс забираем сообщения; нагрузка ничтожна
         try:

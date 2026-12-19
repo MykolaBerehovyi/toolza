@@ -35,6 +35,13 @@ KEYS.update({chr(c + 32): c for c in range(ord("A"), ord("Z") + 1)})  # VK бу�
 KEYS.update({str(d): 0x30 + d for d in range(10)})
 KEYS.update({f"f{n}": 0x6F + n for n in range(1, 25)})
 KEYS.update({f"num{d}": 0x60 + d for d in range(10)})
+KEYS.update({"shift": 0x10, "ctrl": 0x11, "alt": 0x12})
+KEYS.update({";": 0xBA, "=": 0xBB, ",": 0xBC, "-": 0xBD, ".": 0xBE, "/": 0xBF, "`": 0xC0,
+             "[": 0xDB, "\\": 0xDC, "]": 0xDD, "'": 0xDE})
+# vk -> каноничное имя (первое имя из таблицы: enter, а не return)
+VK_NAMES = {}
+for _n, _vk in KEYS.items():
+    VK_NAMES.setdefault(_vk, _n)
 EXTENDED = {0x2D, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28}
 
 
@@ -43,6 +50,10 @@ def key_vk(name):
         return KEYS[name.strip().lower()]
     except KeyError:
         raise ValueError(f"неизвестная клавиша: {name!r}")
+
+
+def vk_to_name(vk):
+    return VK_NAMES.get(vk)
 
 
 def parse_hotkey(text):
@@ -233,17 +244,41 @@ class Win32:
 
 # ---------------------------------------------------------------- логика
 
+def build_sequence(cfg):
+    """Шаги: открыть чат -> нажать на чат (1) -> нажать на чат (2) -> Ctrl+V -> отправить. Пустая клавиша = шаг пропускается."""
+    keys, delays = cfg["keys"], cfg["delays_ms"]
+    seq = []
+
+    def press(name, delay):
+        if name:
+            seq.extend([{"key": name, "after_ms": 0}, {"wait": delay}])
+
+    press(keys["open_chat"], delays["after_open"])
+    press(keys["chat_1"], delays["after_chat_1"])
+    press(keys["chat_2"], delays["after_chat_2"])
+    seq.append({"text": True})
+    if keys["send"]:
+        seq.extend([{"wait": delays["after_paste"]}, {"key": keys["send"], "after_ms": 0}])
+    return seq
+
+
 class Tool:
-    def __init__(self, cfg, backend, phrases):
-        self.cfg, self.os, self.phrases = cfg, backend, phrases
+    """Выполняет сценарий. Профиль = набор фраз со своими хоткеями; одновременно работает только один прогон."""
+
+    def __init__(self, cfg, backend, banks):
+        self.cfg, self.os, self.banks = cfg, backend, banks
         self.hold = cfg.get("key_hold_ms", 20) / 1000
         self.method = cfg.get("input_method", "paste")
         self.window = cfg.get("only_when_window_contains", "").lower()
-        self.sequence = cfg["sequence"]
-        self.interval = cfg.get("spam", {}).get("interval_ms", [800, 1500])
+        self.sequence = build_sequence(cfg)
+        self.interval = cfg["spam"]["interval_ms"]
         self.stop = threading.Event()   # прерывает любые ожидания
         self.busy = threading.Lock()    # одновременно только один прогон
         self.spam_thread = None
+        self.spam_idx = None
+
+    def _name(self, idx):
+        return self.cfg["profiles"][idx]["name"]
 
     # --- примитивы
     def _sleep(self, ms):
@@ -254,8 +289,8 @@ class Tool:
         self.stop.wait(self.hold)
         self.os.key_up(vk)
 
-    def insert_text(self):
-        text = self.phrases.next()
+    def insert_text(self, bank):
+        text = bank.next()
         if self.method == "type":
             self.os.type_text(text)
         else:
@@ -275,7 +310,7 @@ class Tool:
             time.sleep(0.01)
 
     # --- сценарий
-    def run_sequence(self):
+    def run_sequence(self, bank):
         for step in self.sequence:
             if self.stop.is_set():
                 return False
@@ -287,10 +322,10 @@ class Tool:
                 if not self._sleep(step["wait"]):
                     return False
             elif step.get("text"):
-                self.insert_text()
+                self.insert_text(bank)
         return True
 
-    def once(self, hotkey_vks=()):
+    def once(self, idx, hotkey_vks=()):
         if not self.busy.acquire(blocking=False):
             return
         try:
@@ -299,13 +334,13 @@ class Tool:
                 return
             self.stop.clear()
             self.wait_release(hotkey_vks)
-            self.run_sequence()
+            self.run_sequence(self.banks[idx])
         except Exception as e:
             print(f"[!] ошибка: {e}")
         finally:
             self.busy.release()
 
-    def _spam_loop(self, hotkey_vks):
+    def _spam_loop(self, idx, hotkey_vks):
         with self.busy:
             self.stop.clear()
             self.wait_release(hotkey_vks)
@@ -315,7 +350,7 @@ class Tool:
                 try:
                     if self.window_ok():
                         warned = False
-                        self.run_sequence()
+                        self.run_sequence(self.banks[idx])
                     elif not warned:
                         print("[-] фокус не на BlueStacks — спам на паузе")
                         warned = True
@@ -325,48 +360,149 @@ class Tool:
                 self._sleep(random.uniform(lo, hi))
         print("[spam] выключен")
 
-    def toggle_spam(self, hotkey_vks=()):
-        if self.spam_thread and self.spam_thread.is_alive():
+    def spam_running(self):
+        return bool(self.spam_thread and self.spam_thread.is_alive())
+
+    def toggle_spam(self, idx, hotkey_vks=()):
+        """Тот же хоткей — выключает; хоткей другого набора — переключает спам на его фразы."""
+        if self.spam_running():
             self.stop.set()
-            return
-        print("[spam] включён")
-        self.spam_thread = threading.Thread(target=self._spam_loop, args=(hotkey_vks,), daemon=True)
+            if self.spam_idx == idx:
+                return
+            self.spam_thread.join(2)
+        print(f"[spam] включён: {self._name(idx)}")
+        self.spam_idx = idx
+        self.spam_thread = threading.Thread(target=self._spam_loop, args=(idx, hotkey_vks), daemon=True)
         self.spam_thread.start()
 
-    def run_once_async(self, hotkey_vks=()):
-        if self.spam_thread and self.spam_thread.is_alive():
+    def run_once_async(self, idx, hotkey_vks=()):
+        if self.spam_running():
             return
-        threading.Thread(target=self.once, args=(hotkey_vks,), daemon=True).start()
+        threading.Thread(target=self.once, args=(idx, hotkey_vks), daemon=True).start()
 
+
+class Service:
+    """Таблица хоткеев + их регистрация + обработка WM_HOTKEY. register() и loop() вызывать из одного потока."""
+
+    def __init__(self, cfg, backend, tool, on_quit=None):
+        self.backend, self.tool, self.on_quit = backend, tool, on_quit
+        self.table = {}  # id -> (kind, profile_idx, text, mask, vk, vks)
+        entries = [(1, cfg["quit_hotkey"], "quit", -1)]
+        for i, p in enumerate(cfg["profiles"]):
+            entries.append((10 + 2 * i, p.get("once", ""), "once", i))
+            entries.append((11 + 2 * i, p.get("spam", ""), "spam", i))
+        for hid, text, kind, idx in entries:
+            if text:
+                mask, vk, mods = parse_hotkey(text)
+                self.table[hid] = (kind, idx, text, mask, vk, [vk] + [MOD_VK[m] for m in mods])
+        self.registered = []
+
+    def register(self):
+        try:
+            for hid, (kind, idx, text, mask, vk, _) in self.table.items():
+                try:
+                    self.backend.register(hid, mask, vk)
+                except OSError as e:
+                    raise OSError(f"{text}: {e}")
+                self.registered.append(hid)
+        except OSError:
+            self.unregister()
+            raise
+
+    def handle(self, hid):
+        kind, idx, _, _, _, vks = self.table[hid]
+        if kind == "quit":
+            self.tool.stop.set()
+            if self.on_quit:
+                self.on_quit()
+            return False
+        if kind == "once":
+            self.tool.run_once_async(idx, vks)
+        else:
+            self.tool.toggle_spam(idx, vks)
+
+    def loop(self):
+        self.backend.message_loop(self.handle)
+
+    def unregister(self):
+        self.backend.unregister_all(self.registered)
+        self.registered = []
+
+    def summary(self):
+        lines = []
+        for kind, idx, text, *_ in self.table.values():
+            lines.append(f"{text} — выход" if kind == "quit" else
+                         f"{text} — {'один раз' if kind == 'once' else 'спам вкл/выкл'}: "
+                         f"{self.tool._name(idx)}")
+        return lines
+
+
+# ---------------------------------------------------------------- конфиг
 
 DEFAULT_CFG = {
-    "hotkeys": {"once": "F8", "spam_toggle": "F9", "quit": "F10"},
-    "phrases_file": "phrases.json",
+    "quit_hotkey": "F10",
     "only_when_window_contains": "BlueStacks",
     "input_method": "paste",
     "key_hold_ms": 20,
-    "sequence": [
-        {"key": "enter"}, {"key": "u"}, {"wait": 200}, {"text": True}, {"wait": 80}, {"key": "enter"},
-    ],
+    "keys": {"open_chat": "enter", "chat_1": "u", "chat_2": "", "send": "enter"},
+    "delays_ms": {"after_open": 100, "after_chat_1": 200, "after_chat_2": 150, "after_paste": 80},
     "spam": {"interval_ms": [800, 1500]},
+    "profiles": [{"name": "Набор 1", "once": "F8", "spam": "F9", "phrases_file": "phrases.json"}],
 }
+
+
+def validate_config(cfg):
+    if cfg["input_method"] not in ("paste", "type"):
+        raise ValueError('input_method должен быть "paste" или "type"')
+    lo, hi = cfg["spam"]["interval_ms"]
+    if not (0 <= lo <= hi):
+        raise ValueError("интервал спама: нужно «от» <= «до», оба >= 0")
+    for k in ("after_open", "after_chat_1", "after_chat_2", "after_paste"):
+        if cfg["delays_ms"][k] < 0:
+            raise ValueError("задержки не могут быть отрицательными")
+    if cfg["key_hold_ms"] < 0:
+        raise ValueError("удержание клавиши не может быть отрицательным")
+    for name, key in cfg["keys"].items():
+        if key:
+            key_vk(key)
+    if not cfg["quit_hotkey"]:
+        raise ValueError("нужен хоткей выхода")
+    if not cfg["profiles"]:
+        raise ValueError("нужен хотя бы один набор фраз")
+    seen = {}
+    pairs = [("выход", cfg["quit_hotkey"])]
+    for p in cfg["profiles"]:
+        if not p.get("name") or not p.get("phrases_file"):
+            raise ValueError("у набора должны быть имя и файл фраз")
+        pairs += [(f"«{p['name']}» один раз", p.get("once", "")), (f"«{p['name']}» спам", p.get("spam", ""))]
+    for label, text in pairs:
+        if not text:
+            continue
+        mask, vk, _ = parse_hotkey(text)
+        if (mask, vk) in seen:
+            raise ValueError(f"хоткей {text} назначен дважды: {seen[(mask, vk)]} и {label}")
+        seen[(mask, vk)] = label
+
+
+def _migrate_v1(user):
+    """Старый формат: hotkeys{once,spam_toggle,quit} + один phrases_file."""
+    hk = user.get("hotkeys", {})
+    out = {k: v for k, v in user.items() if k not in ("hotkeys", "sequence", "phrases_file")}
+    out["quit_hotkey"] = hk.get("quit", "F10")
+    out["profiles"] = [{"name": "Набор 1", "once": hk.get("once", "F8"), "spam": hk.get("spam_toggle", "F9"),
+                        "phrases_file": user.get("phrases_file", "phrases.json")}]
+    return out
 
 
 def load_config(path):
     with open(path, encoding="utf-8-sig") as f:
         user = json.load(f)
+    if "profiles" not in user and "hotkeys" in user:
+        user = _migrate_v1(user)
     cfg = {**DEFAULT_CFG, **user}
-    cfg["hotkeys"] = {**DEFAULT_CFG["hotkeys"], **user.get("hotkeys", {})}
-    if cfg["input_method"] not in ("paste", "type"):
-        raise ValueError('input_method должен быть "paste" или "type"')
-    lo, hi = cfg.get("spam", {}).get("interval_ms", [800, 1500])
-    if not (0 <= lo <= hi):
-        raise ValueError("spam.interval_ms: нужно [min, max], min <= max")
-    for step in cfg["sequence"]:
-        if "key" in step:
-            key_vk(step["key"])
-        elif "wait" not in step and not step.get("text"):
-            raise ValueError(f"непонятный шаг сценария: {step}")
+    for k in ("keys", "delays_ms", "spam"):
+        cfg[k] = {**DEFAULT_CFG[k], **user.get(k, {})}
+    validate_config(cfg)
     return cfg
 
 
@@ -376,41 +512,20 @@ def main():
     cfg_path = os.path.join(BASE_DIR, sys.argv[1] if len(sys.argv) > 1 else "config.json")
     try:
         cfg = load_config(cfg_path) if os.path.exists(cfg_path) else DEFAULT_CFG
-        phrases = PhraseBank(os.path.join(BASE_DIR, cfg["phrases_file"]))
-        hot = {name: parse_hotkey(cfg["hotkeys"][name]) for name in ("once", "spam_toggle", "quit")}
+        banks = [PhraseBank(os.path.join(BASE_DIR, p["phrases_file"])) for p in cfg["profiles"]]
+        backend = Win32()
+        tool = Tool(cfg, backend, banks)
+        svc = Service(cfg, backend, tool)
+        svc.register()
     except (OSError, ValueError, KeyError) as e:
-        sys.exit(f"Ошибка конфигурации: {e}")
-
-    backend = Win32()
-    tool = Tool(cfg, backend, phrases)
-    ids = {1: "once", 2: "spam_toggle", 3: "quit"}
-    for hid, name in ids.items():
-        mask, vk, _ = hot[name]
-        try:
-            backend.register(hid, mask, vk)
-        except OSError as e:
-            sys.exit(f"Хоткей {name} ({cfg['hotkeys'][name]}): {e}")
-
-    def vks(name):
-        _, vk, mods = hot[name]
-        return [vk] + [MOD_VK[m] for m in mods]
-
-    def on_hotkey(hid):
-        name = ids[hid]
-        if name == "quit":
-            tool.stop.set()
-            return False
-        if name == "once":
-            tool.run_once_async(vks(name))
-        else:
-            tool.toggle_spam(vks(name))
-
-    h = cfg["hotkeys"]
-    print(f"Toolza запущена. {h['once']} — один раз | {h['spam_toggle']} — спам вкл/выкл | {h['quit']} — выход")
+        sys.exit(f"Ошибка: {e}")
+    print("Toolza запущена:")
+    for line in svc.summary():
+        print("  " + line)
     try:
-        backend.message_loop(on_hotkey)
+        svc.loop()
     finally:
-        backend.unregister_all(ids)
+        svc.unregister()
 
 
 if __name__ == "__main__":

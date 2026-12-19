@@ -1,22 +1,25 @@
 {
-  "hotkeys": {
-    "once": "F8",
-    "spam_toggle": "F9",
-    "quit": "F10"
-  },
-  "phrases_file": "phrases.json",
+  "quit_hotkey": "F10",
   "only_when_window_contains": "BlueStacks",
   "input_method": "paste",
   "key_hold_ms": 20,
-  "sequence": [
-    { "key": "enter" },
-    { "key": "u" },
-    { "wait": 200 },
-    { "text": true },
-    { "wait": 80 },
-    { "key": "enter" }
-  ],
+  "keys": {
+    "open_chat": "enter",
+    "chat_1": "u",
+    "chat_2": "",
+    "send": "enter"
+  },
+  "delays_ms": {
+    "after_open": 100,
+    "after_chat_1": 200,
+    "after_chat_2": 150,
+    "after_paste": 80
+  },
   "spam": {
     "interval_ms": [800, 1500]
-  }
+  },
+  "profiles": [
+    { "name": "Набор 1", "once": "F8", "spam": "F9", "phrases_file": "phrases.json" },
+    { "name": "Набор 2", "once": "F6", "spam": "F7", "phrases_file": "phrases_2.json" }
+  ]
 }
