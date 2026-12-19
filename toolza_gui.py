@@ -364,7 +364,9 @@ class App:
             self.svc.start()
         except (OSError, ValueError) as e:
             self.svc = None
-            self.status.config(text="Ошибка хоткея", foreground="#b00")
+            empty = "нет ни одной фразы" in str(e)
+            self.status.config(text="Добавь фразы и нажми «Сохранить и применить»" if empty else "Ошибка хоткея",
+                               foreground="#a60" if empty else "#b00")
             self.q.put(f"[!] {e}\n")
             if not first:
                 messagebox.showerror("Toolza", str(e))

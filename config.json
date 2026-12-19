@@ -16,10 +16,17 @@
     "after_paste": 80
   },
   "spam": {
-    "interval_ms": [800, 1500]
+    "interval_ms": [
+      800,
+      1500
+    ]
   },
   "profiles": [
-    { "name": "Набор 1", "once": "F8", "spam": "F9", "phrases_file": "phrases.json" },
-    { "name": "Набор 2", "once": "F6", "spam": "F7", "phrases_file": "phrases_2.json" }
+    {
+      "name": "Набор 1",
+      "once": "F8",
+      "spam": "F9",
+      "phrases_file": "phrases.json"
+    }
   ]
 }
