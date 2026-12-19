@@ -194,7 +194,7 @@ class App:
             cfg = core.DEFAULT_CFG
         self.base = cfg
         self.profiles = [{"name": p["name"], "once": p.get("once", ""), "spam": p.get("spam", ""),
-                          "reset": p.get("reset", ""), "order": p.get("order", "random"), "phrases_file": p["phrases_file"],
+                          "reset": p.get("reset", ""), "extra_key": p.get("extra_key", ""), "order": p.get("order", "random"), "phrases_file": p["phrases_file"],
                           "text": "\n".join(read_phrases(os.path.join(BASE, p["phrases_file"])))}
                          for p in cfg["profiles"]]
         self.cur = None
@@ -243,17 +243,20 @@ class App:
         ttk.Label(right, text="Клавиша «спам вкл/выкл»").grid(row=2, column=0, sticky="w", pady=2)
         self.k_spam = KeyCapture(right, self, "hotkey")
         self.k_spam.grid(row=2, column=1, sticky="w")
-        ttk.Label(right, text="Порядок фраз").grid(row=3, column=0, sticky="w", pady=2)
+        ttk.Label(right, text="Доп. клавиша после «открыть чат»").grid(row=3, column=0, sticky="w", pady=2)
+        self.k_extra = KeyCapture(right, self, "key")
+        self.k_extra.grid(row=3, column=1, sticky="w")
+        ttk.Label(right, text="Порядок фраз").grid(row=4, column=0, sticky="w", pady=2)
         self.order_var = tk.StringVar()
         ttk.Combobox(right, textvariable=self.order_var, values=list(ORDER_LABELS.values()), width=18,
-                     state="readonly").grid(row=3, column=1, sticky="w")
-        ttk.Label(right, text="Клавиша «сначала» (по порядку)").grid(row=4, column=0, sticky="w", pady=2)
+                     state="readonly").grid(row=4, column=1, sticky="w")
+        ttk.Label(right, text="Клавиша «сначала» (по порядку)").grid(row=5, column=0, sticky="w", pady=2)
         self.k_reset = KeyCapture(right, self, "hotkey")
-        self.k_reset.grid(row=4, column=1, sticky="w")
-        ttk.Label(right, text="Фразы этого набора (по одной на строку):").grid(row=5, column=0, columnspan=2,
+        self.k_reset.grid(row=5, column=1, sticky="w")
+        ttk.Label(right, text="Фразы этого набора (по одной на строку):").grid(row=6, column=0, columnspan=2,
                                                                                 sticky="w", pady=(8, 0))
         self.text = tk.Text(right, width=48, height=8)
-        self.text.grid(row=6, column=0, columnspan=2)
+        self.text.grid(row=7, column=0, columnspan=2)
 
     # --- вкладка «Последовательность»
     def _build_sequence_tab(self, nb, cfg):
@@ -322,6 +325,7 @@ class App:
         p = self.profiles[self.cur]
         p["name"] = self.name_var.get().strip() or p["name"]
         p["once"], p["spam"], p["reset"] = self.k_once.get(), self.k_spam.get(), self.k_reset.get()
+        p["extra_key"] = self.k_extra.get()
         p["order"] = ORDER_KEYS.get(self.order_var.get(), "random")
         p["text"] = self.text.get("1.0", "end").strip("\n")
 
@@ -333,6 +337,7 @@ class App:
         self.k_once.set(p["once"])
         self.k_spam.set(p["spam"])
         self.k_reset.set(p["reset"])
+        self.k_extra.set(p["extra_key"])
         self.order_var.set(ORDER_LABELS[p["order"]])
         self.text.delete("1.0", "end")
         self.text.insert("1.0", p["text"])
@@ -347,7 +352,7 @@ class App:
         self._store()
         files = {p["phrases_file"] for p in self.profiles}
         self.profiles.append({"name": f"Набор {len(self.profiles) + 1}", "once": "", "spam": "", "reset": "",
-                              "order": "random", "phrases_file": new_profile_file(files), "text": ""})
+                              "extra_key": "", "order": "random", "phrases_file": new_profile_file(files), "text": ""})
         self.select(len(self.profiles) - 1)
 
     def del_profile(self):
@@ -403,7 +408,7 @@ class App:
             "keys": {k: w.get() for k, w in self.keys.items()},
             "delays_ms": delays,
             "spam": {"interval_ms": [ints["spam_min"], ints["spam_max"]]},
-            "profiles": [{"name": p["name"], "once": p["once"], "spam": p["spam"], "reset": p["reset"],
+            "profiles": [{"name": p["name"], "once": p["once"], "spam": p["spam"], "reset": p["reset"], "extra_key": p["extra_key"],
                          "order": p["order"], "phrases_file": p["phrases_file"]}
                          for p in self.profiles],
         }

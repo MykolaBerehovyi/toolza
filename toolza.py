@@ -261,8 +261,8 @@ class Win32:
 
 # ---------------------------------------------------------------- логика
 
-def build_sequence(cfg):
-    """Шаги: открыть чат -> нажать на чат (1) -> нажать на чат (2) -> Ctrl+V -> отправить. Пустая клавиша = шаг пропускается."""
+def build_sequence(cfg, profile=None):
+    """Шаги: открыть чат -> [доп. клавиша набора] -> нажать на чат (1) -> нажать на чат (2) -> Ctrl+V -> отправить. Пустая клавиша = шаг пропускается."""
     keys, delays = cfg["keys"], cfg["delays_ms"]
     seq = []
 
@@ -271,6 +271,7 @@ def build_sequence(cfg):
             seq.extend([{"key": name, "after_ms": 0}, {"wait": delay}])
 
     press(keys["open_chat"], delays["after_open"])
+    press((profile or {}).get("extra_key", ""), delays["after_open"])  # например, включить командный чат
     press(keys["chat_1"], delays["after_chat_1"])
     press(keys["chat_2"], delays["after_chat_2"])
     seq.append({"text": True})
@@ -290,7 +291,7 @@ class Tool:
         self.hold = cfg.get("key_hold_ms", 20) / 1000
         self.method = cfg.get("input_method", "paste")
         self.window = cfg.get("only_when_window_contains", "").lower()
-        self.sequence = build_sequence(cfg)
+        self.sequences = [build_sequence(cfg, p) for p in cfg["profiles"]]
         self.interval = cfg["spam"]["interval_ms"]
         self.stop = threading.Event()   # прерывает любые ожидания
         self.busy = threading.Lock()    # одновременно только один прогон
@@ -330,8 +331,9 @@ class Tool:
             time.sleep(0.01)
 
     # --- сценарий
-    def run_sequence(self, bank):
-        for step in self.sequence:
+    def run_sequence(self, idx):
+        bank = self.banks[idx]
+        for step in self.sequences[idx]:
             if self.stop.is_set():
                 return False
             if "key" in step:
@@ -354,7 +356,7 @@ class Tool:
                 return
             self.stop.clear()
             self.wait_release(hotkey_vks)
-            self.run_sequence(self.banks[idx])
+            self.run_sequence(idx)
         except Exception as e:
             print(f"[!] ошибка: {e}")
         finally:
@@ -370,7 +372,7 @@ class Tool:
                 try:
                     if self.window_ok():
                         warned = False
-                        self.run_sequence(self.banks[idx])
+                        self.run_sequence(idx)
                     elif not warned:
                         print("[-] фокус не на BlueStacks — спам на паузе")
                         warned = True
@@ -498,6 +500,8 @@ def validate_config(cfg):
     for p in cfg["profiles"]:
         if not p.get("name") or not p.get("phrases_file"):
             raise ValueError("у набора должны быть имя и файл фраз")
+        if p.get("extra_key"):
+            key_vk(p["extra_key"])
         if p.get("order", "random") not in ("random", "sequential"):
             raise ValueError(f"«{p['name']}»: порядок фраз — random или sequential")
         pairs += [(f"«{p['name']}» один раз", p.get("once", "")), (f"«{p['name']}» спам", p.get("spam", "")),

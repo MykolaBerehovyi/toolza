@@ -85,6 +85,16 @@ class Tests(unittest.TestCase):
         downs = [vk for k, vk in f.log if k == "d"]
         self.assertEqual(downs, [13, 85, 73, 0x11, 86])   # enter, u, i, ctrl, v — без Enter и J
 
+    def test_extra_key_per_profile(self):
+        # набор 0: enter-u-(ctrl+v)-j, набор 1: enter-o-u-(ctrl+v)-j; «отправить» отключено
+        tool, f = mk([["a"], ["b"]], keys={"send": ""})
+        tool.cfg["profiles"][1]["extra_key"] = "o"
+        tool.sequences = [t.build_sequence(tool.cfg, p) for p in tool.cfg["profiles"]]
+        tool.once(0); first = [vk for k, vk in f.log if k == "d"]; f.log.clear()
+        tool.once(1); second = [vk for k, vk in f.log if k == "d"]
+        self.assertEqual(first, [13, 85, 0x11, 86, 74])
+        self.assertEqual(second, [13, 79, 85, 0x11, 86, 74])
+
     def test_exit_only_without_send(self):
         tool, f = mk([["hi"]], keys={"send": ""})
         tool.once(0)
