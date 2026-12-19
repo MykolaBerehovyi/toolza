@@ -65,12 +65,15 @@ app.text.insert("end", "\nновая фраза")
 app.add_profile()
 assert len(app.profiles) == 3 and app.profiles[2]["phrases_file"] == "phrases_3.json"
 app.name_var.set("Третий")
+app.order_var.set("По порядку (по кругу)"); app.k_reset.set("f3")
 app.text.insert("1.0", "третья фраза")
 app.k_once.set("f5"); app.k_spam.set("f4")
 app.apply()
 saved = json.load(open(g.CFG_PATH, encoding="utf-8"))
 assert [p["name"] for p in saved["profiles"]] == ["Набор 1", "Набор 2", "Третий"], saved["profiles"]
 assert saved["profiles"][2]["once"] == "f5"
+assert saved["profiles"][2]["order"] == "sequential" and saved["profiles"][2]["reset"] == "f3"
+assert saved["profiles"][0]["order"] == "random"
 assert saved["keys"]["chat_2"] == "i" and saved["keys"]["send"] == "enter" and saved["keys"]["exit_chat"] == "j"
 assert saved["delays_ms"]["after_send"] == 100
 assert "новая фраза" in json.load(open(os.path.join(d, "phrases_2.json"), encoding="utf-8"))

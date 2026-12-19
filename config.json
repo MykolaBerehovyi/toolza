@@ -28,13 +28,17 @@
       "name": "Набор 1",
       "once": "F8",
       "spam": "F9",
-      "phrases_file": "phrases.json"
+      "phrases_file": "phrases.json",
+      "reset": "",
+      "order": "random"
     },
     {
       "name": "Набор 2",
       "once": "F6",
       "spam": "F7",
-      "phrases_file": "phrases_2.json"
+      "phrases_file": "phrases_2.json",
+      "reset": "",
+      "order": "random"
     }
   ]
 }

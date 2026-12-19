@@ -73,14 +73,17 @@ def parse_hotkey(text):
 # ---------------------------------------------------------------- фразы
 
 class PhraseBank:
-    """Случайные фразы без повторов подряд (перемешанная «колода»), перечитывается при изменении файла."""
+    """order='random': перемешанная «колода» без повторов подряд; order='sequential': по кругу в порядке файла.
+    Файл перечитывается при изменении."""
 
-    def __init__(self, path):
-        self.path = path
+    def __init__(self, path, order="random"):
+        self.path, self.order = path, order
         self._mtime = None
         self._phrases = []
         self._deck = []
         self._last = None
+        self._pos = 0
+        self._lock = threading.Lock()
         self.reload(force=True)
 
     def reload(self, force=False):
@@ -95,19 +98,33 @@ class PhraseBank:
         if not phrases:
             raise ValueError(f"в {self.path} нет ни одной фразы")
         self._phrases, self._deck, self._mtime = phrases, [], mtime
+        self._pos %= len(phrases)
+
+    def reset(self):
+        """Начать сначала: следующая фраза будет первой (в случайном режиме — новая колода)."""
+        with self._lock:
+            self._pos, self._deck = 0, []
+
+    def position(self):
+        return self._pos, len(self._phrases)
 
     def next(self):
-        try:
-            self.reload()
-        except (OSError, ValueError) as e:  # сломали файл на лету — продолжаем со старыми фразами
-            print(f"[!] не удалось перечитать фразы: {e}")
-        if not self._deck:
-            self._deck = self._phrases[:]
-            random.shuffle(self._deck)
-            if len(self._deck) > 1 and self._deck[-1] == self._last:
-                self._deck[0], self._deck[-1] = self._deck[-1], self._deck[0]
-        self._last = self._deck.pop()
-        return self._last
+        with self._lock:
+            try:
+                self.reload()
+            except (OSError, ValueError) as e:  # сломали файл на лету — продолжаем со старыми фразами
+                print(f"[!] не удалось перечитать фразы: {e}")
+            if self.order == "sequential":
+                self._last = self._phrases[self._pos]
+                self._pos = (self._pos + 1) % len(self._phrases)  # закончились — снова с первой
+                return self._last
+            if not self._deck:
+                self._deck = self._phrases[:]
+                random.shuffle(self._deck)
+                if len(self._deck) > 1 and self._deck[-1] == self._last:
+                    self._deck[0], self._deck[-1] = self._deck[-1], self._deck[0]
+            self._last = self._deck.pop()
+            return self._last
 
 
 # ---------------------------------------------------------------- Win32
@@ -392,8 +409,9 @@ class Service:
         self.table = {}  # id -> (kind, profile_idx, text, mask, vk, vks)
         entries = [(1, cfg["quit_hotkey"], "quit", -1)]
         for i, p in enumerate(cfg["profiles"]):
-            entries.append((10 + 2 * i, p.get("once", ""), "once", i))
-            entries.append((11 + 2 * i, p.get("spam", ""), "spam", i))
+            entries.append((100 + 3 * i, p.get("once", ""), "once", i))
+            entries.append((101 + 3 * i, p.get("spam", ""), "spam", i))
+            entries.append((102 + 3 * i, p.get("reset", ""), "reset", i))
         for hid, text, kind, idx in entries:
             if text:
                 mask, vk, mods = parse_hotkey(text)
@@ -419,7 +437,10 @@ class Service:
             if self.on_quit:
                 self.on_quit()
             return False
-        if kind == "once":
+        if kind == "reset":
+            self.tool.banks[idx].reset()
+            print(f"[reset] {self.tool._name(idx)}: начинаем с первой фразы")
+        elif kind == "once":
             self.tool.run_once_async(idx, vks)
         else:
             self.tool.toggle_spam(idx, vks)
@@ -434,9 +455,8 @@ class Service:
     def summary(self):
         lines = []
         for kind, idx, text, *_ in self.table.values():
-            lines.append(f"{text} — выход" if kind == "quit" else
-                         f"{text} — {'один раз' if kind == 'once' else 'спам вкл/выкл'}: "
-                         f"{self.tool._name(idx)}")
+            what = {"once": "один раз", "spam": "спам вкл/выкл", "reset": "сброс на первую фразу"}.get(kind)
+            lines.append(f"{text} — выход" if kind == "quit" else f"{text} — {what}: {self.tool._name(idx)}")
         return lines
 
 
@@ -450,7 +470,8 @@ DEFAULT_CFG = {
     "keys": {"open_chat": "enter", "chat_1": "u", "chat_2": "", "send": "enter", "exit_chat": "j"},
     "delays_ms": {"after_open": 100, "after_chat_1": 200, "after_chat_2": 150, "after_paste": 80, "after_send": 100},
     "spam": {"interval_ms": [800, 1500]},
-    "profiles": [{"name": "Набор 1", "once": "F8", "spam": "F9", "phrases_file": "phrases.json"}],
+    "profiles": [{"name": "Набор 1", "once": "F8", "spam": "F9", "reset": "", "order": "random",
+                  "phrases_file": "phrases.json"}],
 }
 
 
@@ -477,7 +498,10 @@ def validate_config(cfg):
     for p in cfg["profiles"]:
         if not p.get("name") or not p.get("phrases_file"):
             raise ValueError("у набора должны быть имя и файл фраз")
-        pairs += [(f"«{p['name']}» один раз", p.get("once", "")), (f"«{p['name']}» спам", p.get("spam", ""))]
+        if p.get("order", "random") not in ("random", "sequential"):
+            raise ValueError(f"«{p['name']}»: порядок фраз — random или sequential")
+        pairs += [(f"«{p['name']}» один раз", p.get("once", "")), (f"«{p['name']}» спам", p.get("spam", "")),
+                  (f"«{p['name']}» сброс", p.get("reset", ""))]
     for label, text in pairs:
         if not text:
             continue
@@ -515,7 +539,8 @@ def main():
     cfg_path = os.path.join(BASE_DIR, sys.argv[1] if len(sys.argv) > 1 else "config.json")
     try:
         cfg = load_config(cfg_path) if os.path.exists(cfg_path) else DEFAULT_CFG
-        banks = [PhraseBank(os.path.join(BASE_DIR, p["phrases_file"])) for p in cfg["profiles"]]
+        banks = [PhraseBank(os.path.join(BASE_DIR, p["phrases_file"]), p.get("order", "random"))
+                 for p in cfg["profiles"]]
         backend = Win32()
         tool = Tool(cfg, backend, banks)
         svc = Service(cfg, backend, tool)

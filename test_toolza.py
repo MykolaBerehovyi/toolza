@@ -12,11 +12,11 @@ class Fake:
     def is_down(self, vk): return False
 
 
-def bank(phr):
+def bank(phr, order="random"):
     d = tempfile.mkdtemp(); p = os.path.join(d, "p.json")
     with open(p, "w", encoding="utf-8") as fh:
         json.dump(phr, fh, ensure_ascii=False)
-    return t.PhraseBank(p)
+    return t.PhraseBank(p, order)
 
 
 def mk(sets, **over):
@@ -47,6 +47,26 @@ class Tests(unittest.TestCase):
         seq = [b.next() for _ in range(30)]
         self.assertTrue(all(x != y for x, y in zip(seq, seq[1:])))
         self.assertEqual(set(seq[:3]), {"a", "b", "c"})
+
+    def test_sequential_order_wraps_and_resets(self):
+        b = bank(["1", "2", "3"], "sequential")
+        self.assertEqual([b.next() for _ in range(7)], ["1", "2", "3", "1", "2", "3", "1"])
+        b.reset()
+        self.assertEqual([b.next() for _ in range(2)], ["1", "2"])
+
+    def test_reset_hotkey(self):
+        tool, f = mk([["a", "b", "c"]])
+        tool.cfg["profiles"][0]["reset"] = "F12"
+        tool.banks[0] = bank(["a", "b", "c"], "sequential")
+        tool.once(0); tool.once(0)
+        class B:
+            def register(s, *a): pass
+            def unregister_all(s, ids): pass
+        svc = t.Service(tool.cfg, B(), tool)
+        hid = [h for h, v in svc.table.items() if v[0] == "reset"][0]
+        svc.handle(hid)
+        tool.once(0)
+        self.assertEqual([x[1] for x in f.log if x[0] == "clip"], ["a", "b", "a"])
 
     def test_empty_file_rejected(self):
         with self.assertRaises(ValueError): bank([])
@@ -113,6 +133,8 @@ class Tests(unittest.TestCase):
         t.validate_config(base)
         bad = copy.deepcopy(base); bad["keys"]["chat_1"] = "nope"
         with self.assertRaises(ValueError): t.validate_config(bad)
+        badorder = copy.deepcopy(base); badorder["profiles"][0]["order"] = "zzz"
+        with self.assertRaises(ValueError): t.validate_config(badorder)
         dup = copy.deepcopy(base); dup["profiles"][0]["spam"] = "F10"
         with self.assertRaises(ValueError): t.validate_config(dup)
         rng = copy.deepcopy(base); rng["spam"]["interval_ms"] = [900, 100]
@@ -144,8 +166,8 @@ class Tests(unittest.TestCase):
         b = B()
         svc = t.Service(tool.cfg, b, tool)
         svc.register()
-        self.assertEqual(sorted(b.reg), [1, 10, 11, 12, 13])
-        svc.handle(12); svc.handle(11)
+        self.assertEqual(sorted(b.reg), [1, 100, 101, 103, 104])
+        svc.handle(103); svc.handle(101)
         self.assertEqual(calls, [("once", 1), ("spam", 0)])
         self.assertIs(svc.handle(1), False)
 
