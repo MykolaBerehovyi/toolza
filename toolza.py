@@ -42,7 +42,60 @@ KEYS.update({";": 0xBA, "=": 0xBB, ",": 0xBC, "-": 0xBD, ".": 0xBE, "/": 0xBF, "
 VK_NAMES = {}
 for _n, _vk in KEYS.items():
     VK_NAMES.setdefault(_vk, _n)
+# Кнопки мыши (только как хоткеи): средняя, «назад» (XButton1), «вперёд» (XButton2)
+MOUSE_VKS = {0x04: "mouse3", 0x05: "mouse4", 0x06: "mouse5"}
+KEYS.update({name: vk for vk, name in MOUSE_VKS.items()})
+VK_NAMES.update(MOUSE_VKS)
+OWN_MARK = 0x544F4F4C  # dwExtraInfo наших собственных нажатий: перехватчик их не трогает
 EXTENDED = {0x2D, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28}
+
+
+def mouse_buttons_down():
+    """Какие из кнопок мыши (mouse3/4/5) зажаты прямо сейчас (только Windows)."""
+    if sys.platform != "win32":
+        return set()
+    import ctypes
+    u = ctypes.windll.user32
+    return {vk for vk in MOUSE_VKS if u.GetAsyncKeyState(vk) & 0x8000}
+
+
+class MouseWatcher:
+    """Кнопки мыши как хоткеи: срабатывание по фронту «отпущена -> нажата»."""
+
+    def __init__(self):
+        self.binds, self.prev = {}, set()
+
+    def poll(self, down, mods):
+        fired = [hid for (mask, vk), hid in self.binds.items() if vk in down and vk not in self.prev and mods == mask]
+        self.prev = set(down)
+        return fired
+
+
+class KeyMatcher:
+    """Режим перехвата: сопоставление нажатий с хоткеями; нажатая клавиша хоткея «съедается», автоповтор игнорируется."""
+
+    def __init__(self):
+        self.binds, self.swallowed = {}, set()
+
+    def feed(self, vk, down, mods):
+        """-> (съесть_нажатие, id_хоткея_или_None)"""
+        if down:
+            hid = self.binds.get((mods, vk))
+            if hid is None:
+                return False, None
+            fire = vk not in self.swallowed
+            self.swallowed.add(vk)
+            return True, (hid if fire else None)
+        if vk in self.swallowed:
+            self.swallowed.discard(vk)
+            return True, None
+        return False, None
+
+
+def check_step_key(name):
+    """Клавиша для шага сценария: обычная клавиатурная (кнопки мыши — только как хоткей)."""
+    if key_vk(name) in MOUSE_VKS:
+        raise ValueError(f"{name}: кнопка мыши годится только как хоткей, не как шаг")
 
 
 def key_vk(name):
@@ -130,7 +183,9 @@ class PhraseBank:
 # ---------------------------------------------------------------- Win32
 
 class Win32:
-    def __init__(self):
+    def __init__(self, hook_mode=False):
+        self.hook_mode = hook_mode
+        self.mouse, self.keys = MouseWatcher(), KeyMatcher()
         import ctypes
         from ctypes import wintypes as wt
         self.ct, self.wt = ctypes, wt
@@ -186,7 +241,7 @@ class Win32:
         scan = self.user32.MapVirtualKeyW(vk, 0)  # MAPVK_VK_TO_VSC
         flags = 0x0008 | (0x0002 if up else 0) | (0x0001 if vk in EXTENDED else 0)  # SCANCODE|KEYUP|EXTENDED
         ev = self.INPUT(type=1)
-        ev.ki = self.KEYBDINPUT(0, scan, flags, 0, 0)
+        ev.ki = self.KEYBDINPUT(0, scan, flags, 0, OWN_MARK)
         return ev
 
     def key_down(self, vk):
@@ -203,7 +258,7 @@ class Win32:
             code = int.from_bytes(units[i:i + 2], "little")
             for up in (False, True):
                 ev = self.INPUT(type=1)
-                ev.ki = self.KEYBDINPUT(0, code, 0x0004 | (0x0002 if up else 0), 0, 0)  # UNICODE|KEYUP
+                ev.ki = self.KEYBDINPUT(0, code, 0x0004 | (0x0002 if up else 0), 0, OWN_MARK)  # UNICODE|KEYUP
                 events.append(ev)
         self._send(*events)
 
@@ -238,15 +293,77 @@ class Win32:
 
     # --- хоткеи
     def register(self, hid, mask, vk):
-        if not self.user32.RegisterHotKey(None, hid, mask | 0x4000, vk):  # MOD_NOREPEAT
+        if vk in MOUSE_VKS:            # кнопки мыши: опрос по таймеру (только если такие хоткеи есть)
+            self.mouse.binds[(mask, vk)] = hid
+        elif self.hook_mode:           # режим перехвата: низкоуровневый хук клавиатуры
+            self.keys.binds[(mask, vk)] = hid
+        elif not self.user32.RegisterHotKey(None, hid, mask | 0x4000, vk):  # MOD_NOREPEAT
             raise OSError(f"хоткей занят другой программой (код {self.ct.get_last_error()})")
 
+    def _mods(self):
+        d = self.is_down
+        return (2 if d(0x11) else 0) | (1 if d(0x12) else 0) | (4 if d(0x10) else 0) | (8 if d(0x5B) or d(0x5C) else 0)
+
+    def _install_hook(self, tid):
+        ct, wt, u, k = self.ct, self.wt, self.user32, self.kernel32
+
+        class KBD(ct.Structure):
+            _fields_ = [("vk", wt.DWORD), ("scan", wt.DWORD), ("flags", wt.DWORD), ("time", wt.DWORD),
+                        ("extra", ct.c_size_t)]
+
+        proto = ct.WINFUNCTYPE(ct.c_ssize_t, ct.c_int, wt.WPARAM, wt.LPARAM)
+        u.CallNextHookEx.argtypes = [ct.c_void_p, ct.c_int, wt.WPARAM, wt.LPARAM]
+        u.CallNextHookEx.restype = ct.c_ssize_t
+        u.SetWindowsHookExW.argtypes = [ct.c_int, proto, ct.c_void_p, wt.DWORD]
+        u.SetWindowsHookExW.restype = ct.c_void_p
+        u.UnhookWindowsHookEx.argtypes = [ct.c_void_p]
+        u.PostThreadMessageW.argtypes = [wt.DWORD, wt.UINT, wt.WPARAM, wt.LPARAM]
+        k.GetModuleHandleW.argtypes = [wt.LPCWSTR]
+        k.GetModuleHandleW.restype = ct.c_void_p
+
+        def proc(n, w, l):
+            try:
+                if n == 0 and w in (0x100, 0x101, 0x104, 0x105):
+                    ev = ct.cast(l, ct.POINTER(KBD)).contents
+                    if ev.extra != OWN_MARK:
+                        vk = ev.vk
+                        if vk == 0xE7:  # VK_PACKET: программа мыши «печатает» символ как юникод
+                            vk = KEYS.get(chr(ev.scan & 0xFFFF).lower(), 0)
+                        eat, hid = self.keys.feed(vk, w in (0x100, 0x104), self._mods())
+                        if hid is not None:
+                            u.PostThreadMessageW(tid, 0x8001, hid, 0)  # обработаем в цикле, а не внутри хука
+                        if eat:
+                            return 1
+            except Exception:
+                pass
+            return u.CallNextHookEx(None, n, w, l)
+
+        self._proc = proc_c = proto(proc)  # держим ссылку, иначе соберёт GC
+        h = u.SetWindowsHookExW(13, proc_c, k.GetModuleHandleW(None), 0)  # WH_KEYBOARD_LL
+        if not h:
+            raise OSError(f"не удалось включить режим перехвата (код {ct.get_last_error()})")
+        return h
+
     def message_loop(self, on_hotkey):
+        u = self.user32
+        hook = self._install_hook(self.thread_id()) if self.keys.binds else None
+        timer = u.SetTimer(None, 0, 20, None) if self.mouse.binds else 0  # 50 раз/с, только при мышиных хоткеях
         msg = self.wt.MSG()
-        while self.user32.GetMessageW(self.ct.byref(msg), None, 0, 0) > 0:  # блокируется, 0% CPU
-            if msg.message == 0x0312:  # WM_HOTKEY
-                if on_hotkey(msg.wParam) is False:
+        try:
+            while u.GetMessageW(self.ct.byref(msg), None, 0, 0) > 0:  # блокируется, 0% CPU
+                if msg.message in (0x0312, 0x8001):  # WM_HOTKEY / из хука
+                    fired = [msg.wParam]
+                elif msg.message == 0x0113 and self.mouse.binds:  # WM_TIMER
+                    fired = self.mouse.poll(mouse_buttons_down(), self._mods())
+                else:
+                    continue
+                if any(on_hotkey(h) is False for h in fired):
                     break
+        finally:
+            if hook:
+                u.UnhookWindowsHookEx(hook)
+            if timer:
+                u.KillTimer(None, timer)
 
     def thread_id(self):
         return self.kernel32.GetCurrentThreadId()
@@ -256,7 +373,9 @@ class Win32:
 
     def unregister_all(self, ids):
         for hid in ids:
-            self.user32.UnregisterHotKey(None, hid)
+            self.user32.UnregisterHotKey(None, hid)  # для мышиных/перехватных id безвредно
+        self.mouse.binds.clear()
+        self.keys.binds.clear()
 
 
 # ---------------------------------------------------------------- логика
@@ -468,6 +587,7 @@ DEFAULT_CFG = {
     "quit_hotkey": "F10",
     "only_when_window_contains": "BlueStacks",
     "input_method": "paste",
+    "hotkey_mode": "register",  # "hook" — перехват клавиатуры: ловит кнопки мыши, «печатающие» символы
     "key_hold_ms": 20,
     "keys": {"open_chat": "enter", "chat_1": "u", "chat_2": "", "send": "enter", "exit_chat": "j"},
     "delays_ms": {"after_open": 100, "after_chat_1": 200, "after_chat_2": 150, "after_paste": 80, "after_send": 100},
@@ -488,9 +608,11 @@ def validate_config(cfg):
             raise ValueError("задержки не могут быть отрицательными")
     if cfg["key_hold_ms"] < 0:
         raise ValueError("удержание клавиши не может быть отрицательным")
+    if cfg.get("hotkey_mode", "register") not in ("register", "hook"):
+        raise ValueError('hotkey_mode должен быть "register" или "hook"')
     for name, key in cfg["keys"].items():
         if key:
-            key_vk(key)
+            check_step_key(key)
     if not cfg["quit_hotkey"]:
         raise ValueError("нужен хоткей выхода")
     if not cfg["profiles"]:
@@ -501,7 +623,7 @@ def validate_config(cfg):
         if not p.get("name") or not p.get("phrases_file"):
             raise ValueError("у набора должны быть имя и файл фраз")
         if p.get("extra_key"):
-            key_vk(p["extra_key"])
+            check_step_key(p["extra_key"])
         if p.get("order", "random") not in ("random", "sequential"):
             raise ValueError(f"«{p['name']}»: порядок фраз — random или sequential")
         pairs += [(f"«{p['name']}» один раз", p.get("once", "")), (f"«{p['name']}» спам", p.get("spam", "")),
@@ -545,7 +667,7 @@ def main():
         cfg = load_config(cfg_path) if os.path.exists(cfg_path) else DEFAULT_CFG
         banks = [PhraseBank(os.path.join(BASE_DIR, p["phrases_file"]), p.get("order", "random"))
                  for p in cfg["profiles"]]
-        backend = Win32()
+        backend = Win32(cfg.get("hotkey_mode") == "hook")
         tool = Tool(cfg, backend, banks)
         svc = Service(cfg, backend, tool)
         svc.register()

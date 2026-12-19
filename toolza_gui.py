@@ -26,16 +26,21 @@ KEYSYM_ALIASES = {
 KEYSYM_ALIASES.update({f"kp_{d}": f"num{d}" for d in range(10)})
 
 
+MODIFIER_SYMS = {"Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Meta_L", "Meta_R", "Caps_Lock", "Num_Lock"}
+
+
 def keysym_to_name(keysym):
     ks = keysym.lower()
     ks = KEYSYM_ALIASES.get(ks, ks)
     return ks if ks in core.KEYS else None
 
 
-def capture_name(keycode, keysym, state, mode, platform=sys.platform):
+def capture_name(keycode, keysym, state, mode, platform=sys.platform, char=""):
     """mode='key' — одна клавиша (можно и Shift/Ctrl/Alt сами по себе); mode='hotkey' — с модификаторами."""
     if platform == "win32":
         name = core.vk_to_name(keycode)  # на Windows Tk отдаёт VK-код: не зависит от раскладки (рус/англ)
+        if name is None and keycode == 0xE7 and char:  # VK_PACKET: символ «напечатан» программой мыши
+            name = char.lower() if char.lower() in core.KEYS else None
     else:
         name = keysym_to_name(keysym)
     if name is None:
@@ -105,6 +110,20 @@ class KeyCapture(ttk.Frame):
         self.app.suspend()      # пока ждём клавишу, глобальные хоткеи отпущены, иначе F8 и т.п. не дойдут до окна
         self._show()
         self.btn.focus_set()
+        if self.mode == "hotkey":  # кнопки мыши (средняя/боковые) ловим опросом, пока ждём клавишу
+            self._mouse_prev = core.mouse_buttons_down()
+            self._poll_mouse()
+
+    def _poll_mouse(self):
+        if not self.capturing:
+            return
+        down = core.mouse_buttons_down()
+        new = down - self._mouse_prev
+        self._mouse_prev = down
+        if new:
+            self.value = core.vk_to_name(min(new))
+            return self._end()
+        self.after(20, self._poll_mouse)
 
     def _end(self):
         if self.capturing:
@@ -115,10 +134,13 @@ class KeyCapture(ttk.Frame):
     def _key(self, e):
         if not self.capturing:
             return None
-        name = capture_name(e.keycode, e.keysym, e.state, self.mode)
+        name = capture_name(e.keycode, e.keysym, e.state, self.mode, char=getattr(e, "char", ""))
         if name:
             self.value = name
             self._end()
+        elif e.keysym not in MODIFIER_SYMS and hasattr(self.app, "status"):
+            self.app.status.config(text=f"Клавиша не распознана (код {e.keycode}, символ {getattr(e, 'char', '')!r}). "
+                                        "Включи «Режим перехвата» на вкладке настроек", foreground="#a60")
         return "break"
 
     def _lost_focus(self, _e):
@@ -137,7 +159,7 @@ class HotkeyService:
     def start(self):
         banks = [core.PhraseBank(os.path.join(BASE, p["phrases_file"]), p.get("order", "random"))
                  for p in self.cfg["profiles"]]
-        self.backend = core.Win32()
+        self.backend = core.Win32(self.cfg.get("hotkey_mode") == "hook")
         self.tool = core.Tool(self.cfg, self.backend, banks)
         self.svc = core.Service(self.cfg, self.backend, self.tool, on_quit=lambda: self.q.put("\0quit"))
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -309,6 +331,9 @@ class App:
         ttk.Label(tab, text="Клавиша выхода").grid(row=13, column=0, sticky="w", pady=2)
         self.k_quit = KeyCapture(tab, self, "hotkey", cfg["quit_hotkey"])
         self.k_quit.grid(row=13, column=1, sticky="w")
+        self.hook_var = tk.BooleanVar(value=cfg.get("hotkey_mode") == "hook")
+        ttk.Checkbutton(tab, text="Режим перехвата клавиатуры (включи, если кнопка мыши с «=» / F6 не срабатывает)",
+                        variable=self.hook_var).grid(row=14, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
     # --- наборы
     def refresh_list(self):
@@ -404,6 +429,7 @@ class App:
             "quit_hotkey": self.k_quit.get(),
             "only_when_window_contains": self.vars["window"].get().strip(),
             "input_method": self.base.get("input_method", "paste"),
+            "hotkey_mode": "hook" if self.hook_var.get() else "register",
             "key_hold_ms": ints["hold"],
             "keys": {k: w.get() for k, w in self.keys.items()},
             "delays_ms": delays,

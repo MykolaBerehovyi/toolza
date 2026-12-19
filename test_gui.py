@@ -9,7 +9,7 @@ g.BASE = d; g.CFG_PATH = os.path.join(d, "config.json"); core.BASE_DIR = d
 
 
 class FakeWin:
-    def __init__(self): self.q = queue.Queue(); self.reg = []
+    def __init__(self, hook_mode=False): self.q = queue.Queue(); self.reg = []; self.hook_mode = hook_mode
     def register(self, hid, mask, vk):
         if vk == 0x7B: raise OSError("занят")  # F12 «занят»
         self.reg.append(hid)
@@ -34,6 +34,9 @@ assert g.capture_name(13, "", 0, "key", "win32") == "enter"             # Window
 assert g.capture_name(0x55, "г", 0, "key", "win32") == "u"
 assert g.capture_name(0x77, "F8", 0x20000, "hotkey", "win32") == "alt+f8"
 assert g.capture_name(0, "weirdkey", 0, "key", "linux") is None
+assert g.capture_name(0xE7, "??", 0, "key", "win32", char="=") == "="      # мышь «печатает» символ юникодом
+assert g.capture_name(0xE7, "??", 0, "hotkey", "win32", char="=") == "="
+assert g.capture_name(0xE7, "??", 0, "key", "win32", char="") is None
 
 import tkinter as tk
 root = tk.Tk()
@@ -50,6 +53,12 @@ assert cap.capturing and app.svc is None and app.depth == 1
 ev = types.SimpleNamespace(keycode=0, keysym="i", state=0)
 assert cap._key(ev) == "break"
 assert cap.get() == "i" and not cap.capturing and app.depth == 0 and app.svc is not None
+
+# режим перехвата сохраняется в конфиг и передаётся бэкенду
+app.hook_var.set(True); app.apply()
+assert json.load(open(g.CFG_PATH, encoding="utf-8"))["hotkey_mode"] == "hook" and app.svc.backend.hook_mode is True
+app.hook_var.set(False); app.apply()
+assert app.svc.backend.hook_mode is False
 
 # две подряд идущие привязки: переход фокуса не должен вернуть хоткеи посреди захвата
 a, b = app.keys["chat_1"], app.keys["send"]

@@ -68,6 +68,34 @@ class Tests(unittest.TestCase):
         tool.once(0)
         self.assertEqual([x[1] for x in f.log if x[0] == "clip"], ["a", "b", "a"])
 
+    def test_mouse_buttons_as_hotkeys(self):
+        self.assertEqual(t.parse_hotkey("mouse4"), (0, 5, []))
+        self.assertEqual(t.parse_hotkey("ctrl+mouse5")[1], 6)
+        self.assertEqual(t.vk_to_name(5), "mouse4")
+        w = t.MouseWatcher(); w.binds = {(0, 5): 7, (0, 6): 8}
+        self.assertEqual(w.poll({5}, 0), [7])           # нажали «назад»
+        self.assertEqual(w.poll({5}, 0), [])            # держим — не повторяется
+        self.assertEqual(w.poll(set(), 0), [])
+        self.assertEqual(w.poll({5, 6}, 0), [7, 8])
+        self.assertEqual(w.poll(set(), 0), []); self.assertEqual(w.poll({6}, 2), [])  # другие модификаторы — мимо
+
+    def test_hook_matcher_swallows_and_ignores_repeat(self):
+        m = t.KeyMatcher(); m.binds = {(0, 0x75): 1, (2, 0x75): 2}
+        self.assertEqual(m.feed(0x75, True, 0), (True, 1))     # F6: сработал и «съеден»
+        self.assertEqual(m.feed(0x75, True, 0), (True, None))  # автоповтор: молча съеден
+        self.assertEqual(m.feed(0x75, False, 0), (True, None))
+        self.assertEqual(m.feed(0x75, True, 2), (True, 2))     # Ctrl+F6 — другой хоткей
+        m.feed(0x75, False, 2)
+        self.assertEqual(m.feed(0x41, True, 0), (False, None)) # посторонняя клавиша проходит
+        self.assertEqual(m.feed(0x41, False, 0), (False, None))
+
+    def test_mouse_button_not_allowed_as_step(self):
+        cfg = copy.deepcopy(t.DEFAULT_CFG); cfg["keys"]["chat_1"] = "mouse4"
+        with self.assertRaises(ValueError): t.validate_config(cfg)
+        cfg = copy.deepcopy(t.DEFAULT_CFG); cfg["profiles"][0]["spam"] = "mouse5"; t.validate_config(cfg)
+        cfg["hotkey_mode"] = "zzz"
+        with self.assertRaises(ValueError): t.validate_config(cfg)
+
     def test_empty_file_rejected(self):
         with self.assertRaises(ValueError): bank([])
 
