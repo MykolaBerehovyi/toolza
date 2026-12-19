@@ -64,6 +64,26 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(set(first_two + rest)), 6)
         self.assertEqual(set(first_two + rest), {"a", "b", "c", "d", "e", "f"})
 
+    def test_pass_survives_restart_and_is_shared(self):
+        d = tempfile.mkdtemp(); p = os.path.join(d, "p.json")
+        with open(p, "w", encoding="utf-8") as fh: json.dump(["a", "b", "c", "d", "e", "f"], fh)
+        b1 = t.PhraseBank.shared(p)
+        shown = [b1.next() for _ in range(4)]
+        # «Сохранить и применить» / смена клавиш: тот же объект, прогресс не теряется
+        self.assertIs(t.PhraseBank.shared(p), b1)
+        # перезапуск программы: новый объект читает .state и продолжает проход
+        b2 = t.PhraseBank(p)
+        shown += [b2.next() for _ in range(2)]
+        self.assertEqual(sorted(shown), ["a", "b", "c", "d", "e", "f"])
+        # два набора на одном файле делят колоду: вместе тоже без повторов
+        p = os.path.join(tempfile.mkdtemp(), "q.json")
+        with open(p, "w", encoding="utf-8") as fh: json.dump(["a", "b", "c", "d", "e", "f"], fh)
+        c1, c2 = t.PhraseBank.shared(p), t.PhraseBank.shared(p)
+        self.assertIs(c1, c2)
+        both = [c1.next(), c2.next(), c1.next(), c2.next(), c1.next(), c2.next()]
+        self.assertEqual(sorted(both), ["a", "b", "c", "d", "e", "f"])
+        c1.reset(); self.assertEqual(t.PhraseBank(p)._used, set())
+
     def test_sequential_order_wraps_and_resets(self):
         b = bank(["1", "2", "3"], "sequential")
         self.assertEqual([b.next() for _ in range(7)], ["1", "2", "3", "1", "2", "3", "1"])

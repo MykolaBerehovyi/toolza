@@ -143,7 +143,7 @@ def make_runtime(cfg, backend, base=None):
                       "spam": b["hotkey"] if b["mode"] == "spam" else "", "reset": b.get("reset", "")}
                      for b in cfg["binds"]],
     }
-    banks = [core.PhraseBank(os.path.join(base, b["phrases_file"]), b["order"]) if has_text(b) else NullBank()
+    banks = [core.PhraseBank.shared(os.path.join(base, b["phrases_file"]), b["order"]) if has_text(b) else NullBank()
              for b in cfg["binds"]]
     tool = BuilderTool(cfg, adapter, backend, banks)
     return tool, adapter

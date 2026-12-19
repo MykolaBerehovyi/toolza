@@ -127,7 +127,20 @@ def parse_hotkey(text):
 
 class PhraseBank:
     """order='random': перемешанная «колода» без повторов подряд; order='sequential': по кругу в порядке файла.
-    Файл перечитывается при изменении."""
+    Файл перечитывается при изменении. Какие фразы уже показаны, запоминается в <файл>.state — проход
+    продолжается после перезапуска программы, «Сохранить и применить» и смены клавиш. Наборы, которые
+    используют один и тот же файл, делят одну колоду (PhraseBank.shared)."""
+
+    _shared = {}
+
+    @classmethod
+    def shared(cls, path, order="random"):
+        key = (os.path.abspath(path), order)
+        if key not in cls._shared:
+            cls._shared[key] = cls(path, order)
+        else:
+            cls._shared[key].reload(force=True)  # подхватить правки файла, не теряя прогресс
+        return cls._shared[key]
 
     def __init__(self, path, order="random"):
         self.path, self.order = path, order
@@ -138,7 +151,28 @@ class PhraseBank:
         self._pos = 0
         self._used = set()  # фразы, уже показанные в текущем проходе (режим random)
         self._lock = threading.Lock()
+        self._state_path = f"{path}.state"
+        self._load_state()
         self.reload(force=True)
+
+    def _load_state(self):
+        try:
+            with open(self._state_path, encoding="utf-8") as f:
+                st = json.load(f)
+            if st.get("order") == self.order:
+                self._used = {x for x in st.get("used", []) if isinstance(x, str)}
+                self._pos = int(st.get("pos", 0))
+                self._last = st.get("last")
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def _save_state(self):
+        try:
+            with open(self._state_path, "w", encoding="utf-8") as f:
+                json.dump({"order": self.order, "used": sorted(self._used), "pos": self._pos, "last": self._last},
+                          f, ensure_ascii=False)
+        except OSError:
+            pass  # нет прав на запись — работаем без запоминания
 
     def reload(self, force=False):
         mtime = os.path.getmtime(self.path)
@@ -161,6 +195,7 @@ class PhraseBank:
         """Начать сначала: следующая фраза будет первой (в случайном режиме — новая колода)."""
         with self._lock:
             self._pos, self._deck, self._used = 0, [], set()
+            self._save_state()
 
     def position(self):
         return self._pos, len(self._phrases)
@@ -174,6 +209,7 @@ class PhraseBank:
             if self.order == "sequential":
                 self._last = self._phrases[self._pos]
                 self._pos = (self._pos + 1) % len(self._phrases)  # закончились — снова с первой
+                self._save_state()
                 return self._last
             if not self._deck:  # проход закончился (или первый запуск) — новая перемешанная колода
                 self._used = set()
@@ -183,6 +219,7 @@ class PhraseBank:
                     self._deck[0], self._deck[-1] = self._deck[-1], self._deck[0]
             self._last = self._deck.pop()
             self._used.add(self._last)
+            self._save_state()
             return self._last
 
 
@@ -671,7 +708,7 @@ def main():
     cfg_path = os.path.join(BASE_DIR, sys.argv[1] if len(sys.argv) > 1 else "config.json")
     try:
         cfg = load_config(cfg_path) if os.path.exists(cfg_path) else DEFAULT_CFG
-        banks = [PhraseBank(os.path.join(BASE_DIR, p["phrases_file"]), p.get("order", "random"))
+        banks = [PhraseBank.shared(os.path.join(BASE_DIR, p["phrases_file"]), p.get("order", "random"))
                  for p in cfg["profiles"]]
         backend = Win32(cfg.get("hotkey_mode") == "hook")
         tool = Tool(cfg, backend, banks)

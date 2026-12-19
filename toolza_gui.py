@@ -157,7 +157,7 @@ class HotkeyService:
         self.error = None
 
     def start(self):
-        banks = [core.PhraseBank(os.path.join(BASE, p["phrases_file"]), p.get("order", "random"))
+        banks = [core.PhraseBank.shared(os.path.join(BASE, p["phrases_file"]), p.get("order", "random"))
                  for p in self.cfg["profiles"]]
         self.backend = core.Win32(self.cfg.get("hotkey_mode") == "hook")
         self.tool = core.Tool(self.cfg, self.backend, banks)
